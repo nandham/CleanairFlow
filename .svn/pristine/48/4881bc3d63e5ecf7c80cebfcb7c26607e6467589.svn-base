@@ -1,0 +1,463 @@
+-- Category Lists
+SELECT
+    CatId, ParentCatId, CatName
+FROM
+    tbl_whcms_complaint_category
+WHERE
+    Status = 'A'
+
+-- Status List
+
+SELECT StatusId,StatusName,Description,Status FROM tbl_whcms_complaint_statuses WHERE Status = 'A'
+
+-- Dashboard data for 90 days
+
+
+SELECT
+    COUNT(ComplaintId) AS total_complaints,
+    COUNT(CASE
+        WHEN DateCreated BETWEEN CURRENT_DATE() AND '2022-06-17' THEN ComplaintId
+    END) AS today_total_complaints,
+    COUNT(CASE
+        WHEN DateCreated BETWEEN '2022-06-14' AND '2022-06-17' THEN ComplaintId
+    END) AS 3days_total_complaints,
+    COUNT(CASE
+        WHEN DateCreated BETWEEN '2022-06-02' AND '2022-06-17' THEN ComplaintId
+    END) AS 15days_total_complaints,
+    COUNT(CASE
+        WHEN
+            Status IN ('Y' , 'P', 'O')
+                AND DateCreated BETWEEN CURRENT_DATE() AND '2022-06-17'
+        THEN
+            ComplaintId
+    END) AS today_inprogress_complaints,
+    COUNT(CASE
+        WHEN
+            Status IN ('Y' , 'P', 'O')
+                AND DateCreated BETWEEN '2022-06-14' AND '2022-06-17'
+        THEN
+            ComplaintId
+    END) AS 3days_inprogress_complaints,
+    COUNT(CASE
+        WHEN
+            Status IN ('Y' , 'P', 'O')
+                AND DateCreated BETWEEN '2022-06-02' AND '2022-06-17'
+        THEN
+            ComplaintId
+    END) AS 15days_inprogress_complaints,
+
+    COUNT(CASE
+        WHEN
+            Status IN ('N')
+                AND  DateCreated BETWEEN CURRENT_DATE() AND '2022-06-17'
+        THEN
+            ComplaintId
+    END) AS today_unassigned_complaints,
+    COUNT(CASE
+        WHEN
+            Status IN ('N')
+                AND DateCreated BETWEEN '2022-06-14' AND '2022-06-17'
+        THEN
+            ComplaintId
+    END) AS 3days_unassigned_complaints,
+    COUNT(CASE
+        WHEN
+            Status IN ('N')
+                AND DateCreated BETWEEN '2022-06-02' AND '2022-06-17'
+        THEN
+            ComplaintId
+    END) AS 15days_unassigned_complaints,
+
+    COUNT(CASE
+        WHEN
+            Status IN ('C' , 'M', 'R')
+                AND DateCreated BETWEEN CURRENT_DATE() AND '2022-06-17'
+        THEN
+            ComplaintId
+    END) AS today_resolved_complaints,
+    COUNT(CASE
+        WHEN
+            Status IN ('C' , 'M', 'R')
+                AND DateCreated BETWEEN '2022-06-14' AND '2022-06-17'
+        THEN
+            ComplaintId
+    END) AS 3days_resolved_complaints,
+    COUNT(CASE
+        WHEN
+            Status IN ('C' , 'M', 'R')
+                 AND  DateCreated BETWEEN '2022-06-02' AND '2022-06-17'
+        THEN
+            ComplaintId
+    END) AS 15days_resolved_complaints,
+
+    COUNT(CASE
+        WHEN status IN ('C' , 'M', 'R') THEN ComplaintId
+    END) AS resolved_complaints,
+    ROUND(COUNT(CASE
+                WHEN status IN ('C' , 'M', 'R') THEN ComplaintId
+            END) / COUNT(ComplaintId) * 100,
+            2) AS resolved_complaints_percentage,
+    COUNT(CASE
+        WHEN status IN ('Y' , 'P', 'O') THEN ComplaintId
+    END) AS assigned_complaints,
+    COUNT(CASE
+        WHEN
+            status IN ('Y' , 'P', 'O')
+                AND DateCreated BETWEEN CURRENT_DATE() AND '2022-06-17'
+        THEN
+            ComplaintId
+    END) AS currentdate_assigned_complaints,
+    ROUND(COUNT(CASE
+                WHEN status IN ('Y' , 'P', 'O') THEN ComplaintId
+            END) / COUNT(ComplaintId) * 100,
+            2) AS assigned_complaints_percentage,
+    COUNT(CASE
+        WHEN status IN ('N') THEN ComplaintId
+    END) AS unassigned_complaints,
+    ROUND(COUNT(CASE
+                WHEN status IN ('N') THEN ComplaintId
+            END) / COUNT(ComplaintId) * 100,
+            2) AS unassigned_complaints_percentage,
+    COUNT(CASE
+        WHEN
+            status IN ('N' , 'Y')
+                AND DateCreated BETWEEN '2022-06-12' AND '2022-06-17'
+        THEN
+            ComplaintId
+    END) AS overdue_complaints,
+    COUNT(CASE
+        WHEN ComplaintSubCatId = 3 THEN ComplaintId
+    END) AS short_quantity,
+    ROUND(COUNT(CASE
+                WHEN ComplaintSubCatId = 3 THEN ComplaintId
+            END) / COUNT(ComplaintId) * 100,
+            2) AS short_quantity_percentage,
+    COUNT(CASE
+        WHEN ComplaintSubCatId = 4 THEN ComplaintId
+    END) AS excess_quantity,
+    ROUND(COUNT(CASE
+                WHEN ComplaintSubCatId = 4 THEN ComplaintId
+            END) / COUNT(ComplaintId) * 100,
+            2) AS excess_quantity_percentage,
+    COUNT(CASE
+        WHEN ComplaintSubCatId = 5 THEN ComplaintId
+    END) AS excess_product,
+    ROUND(COUNT(CASE
+                WHEN ComplaintSubCatId = 5 THEN ComplaintId
+            END) / COUNT(ComplaintId) * 100,
+            2) AS excess_product_percentage,
+    COUNT(CASE
+        WHEN ComplaintSubCatId = 6 THEN ComplaintId
+    END) AS product_damaged,
+    ROUND(COUNT(CASE
+                WHEN ComplaintSubCatId = 6 THEN ComplaintId
+            END) / COUNT(ComplaintId) * 100,
+            2) AS product_damaged_percentage,
+    COUNT(CASE
+        WHEN ComplaintSubCatId = 7 THEN ComplaintId
+    END) AS wrong_to_received,
+    ROUND(COUNT(CASE
+                WHEN ComplaintSubCatId = 7 THEN ComplaintId
+            END) / COUNT(ComplaintId) * 100,
+            2) AS wrong_to_received_percentage
+FROM
+    tbl_whcms_complaints
+WHERE
+    FromStoreId IN ('INAPHYD00384') AND DateCreated BETWEEN '2022-04-18' AND '2022-06-17';
+
+
+
+-- Dashboard data more than 15 days for last 365 days (for the last row)
+
+
+SELECT
+    COUNT(ComplaintId) AS total_complaints,
+    COUNT(CASE
+       WHEN DateCreated BETWEEN '2021-06-03' AND '2022-06-02' THEN ComplaintId
+    END) AS before_15days_total_complaints,
+    COUNT(CASE
+        WHEN
+            Status IN ('Y' , 'P', 'O')
+
+        THEN
+            ComplaintId
+    END) AS before_15days_inprogress_complaints,
+    COUNT(CASE
+        WHEN
+            Status IN ('N')
+
+        THEN
+            ComplaintId
+    END) AS before_15days_unassigned_complaints,
+    COUNT(CASE
+        WHEN
+            Status IN ('C' , 'M', 'R')
+
+        THEN
+            ComplaintId
+    END) AS 15days_resolved_complaints,
+    COUNT(CASE
+        WHEN
+            Status IN ('C' , 'M', 'R')
+
+        THEN
+            ComplaintId
+    END) AS before_15days_resolved_complaints
+
+FROM
+    tbl_whcms_complaints
+WHERE
+    FromStoreId IN ('INAPHYD00384') AND DateCreated BETWEEN '2021-06-18' AND '2022-06-17';
+
+
+--Dashboard Graph data for last 1 year
+
+
+SELECT
+    LEFT(MONTHNAME(DateCreated), 3) AS monthname,
+    YEAR(DateCreated) AS yearname,
+    COUNT(ComplaintId) AS total,
+    COUNT(CASE
+        WHEN Status IN ('C' , 'M', 'R') THEN ComplaintId
+    END) AS resolved,
+    COUNT(CASE
+        WHEN Status = 'N' THEN ComplaintId
+    END) AS unassigned,
+    COUNT(CASE
+        WHEN Status IN ('Y' , 'P', 'O') THEN ComplaintId
+    END) AS assigned
+FROM
+    tbl_whcms_complaints
+WHERE
+    FromStoreId IN ('INAPHYD00384') AND DateCreated BETWEEN '2021-06-17' AND '2022-06-17'
+GROUP BY monthname , yearname
+
+
+-- Complaintlist data
+
+
+SELECT
+    c.ComplaintId,
+    c.ToId,
+    c.ProductId,
+    c.ProductName,
+    c.Batch,
+    c.ShippedQuantity,
+    c.ReceivedQuantity,
+    c.ComplaintCatId,
+    c.ComplaintSubCatId,
+    c.FromStoreId,
+    (CASE
+        WHEN
+            c.Status IN ('N' , 'Y')
+                AND DATE_FORMAT(c.DateCreated, '%Y-%m-%d') < NOW() - INTERVAL 5 DAY
+        THEN
+            1
+        ELSE 0
+    END) AS OverDue,
+    c.ToStoreId,
+    c.Status,
+    c.RefToId,
+    c.CreatedBy,
+    c.ModifiedBy,
+    DATE_FORMAT(c.DateCreated, '%Y-%m-%d') AS CreatedData,
+    c.DateCreated,
+    c.DateModified,
+    c.SysTime,
+    ct.AssignedTo
+FROM
+    tbl_whcms_complaints c
+        LEFT JOIN
+    tbl_whcms_complaint_track ct ON c.ComplaintId = ct.ComplaintId
+WHERE
+    ct.ComplaintTrackId = (SELECT
+            ComplaintTrackId
+        FROM
+            tbl_whcms_complaint_track
+        WHERE
+            ComplaintId = c.ComplaintId
+                AND Status = 'Y'
+                AND AssignedTo != ''
+                AND DateCreated BETWEEN '2021-06-17' AND '2022-06-17'
+        ORDER BY ComplaintTrackId DESC
+        LIMIT 0 , 1)
+        AND FromStoreId IN ('INAPHYD00384')
+        AND ComplaintSubCatId IN (3)
+ORDER BY DateCreated DESC
+LIMIT 0 , 10;
+
+-- Complaint list images
+
+SELECT
+    ct.ComplaintId, ci.ComplaintTrackId, ci.ImagePath ImagePath
+FROM
+    tbl_whcms_complaint_images ci
+        LEFT JOIN
+    tbl_whcms_complaint_track ct ON ci.ComplaintTrackId = ct.ComplaintTrackId
+        LEFT JOIN
+    tbl_whcms_complaints c ON ct.ComplaintId = c.ComplaintId
+WHERE
+    c.ComplaintId IN (149,144,139, 128,125,114,111,106,105,78) ;
+
+
+-- Complaint Detail
+SELECT
+    c.ProductName,
+    ct.DateCreated,
+    ct.ComplaintId,
+    ct.AssignedTo,
+    ct.ComplaintTrackId,
+    ct.Status,
+    IFNULL(cr.Remarks, '') AS Remarks,
+    ct.CreatedBy,
+    IFNULL(ci.ImagePath, '') AS ImagePath
+FROM
+    tbl_whcms_complaints AS c
+        INNER JOIN
+    tbl_whcms_complaint_track AS ct ON c.ComplaintId = ct.ComplaintId
+        INNER JOIN
+    tbl_whcms_complaint_remarks AS cr ON cr.ComplaintTrackId = ct.ComplaintTrackId
+        INNER JOIN
+    tbl_whcms_complaint_images AS ci ON ci.ComplaintTrackId = ct.ComplaintTrackid
+WHERE
+    c.ComplaintId = 168
+ORDER BY ct.ComplaintTrackId ASC
+
+-- Get last assigned user for a complaint
+
+SELECT
+    ComplaintTrackId, ComplaintId, Status, AssignedTo
+FROM
+    tbl_whcms_complaint_track
+WHERE
+    Status = 'Y' AND AssignedTo != ''
+        AND ComplaintId  = 167
+ORDER BY ComplaintTrackId  DESC LIMIT 0,1;
+
+--  get status for the complaint
+
+SELECT Status, ComplaintTrackId
+FROM
+    tbl_whcms_complaint_track
+WHERE
+    ComplaintId = 127 AND Status != 'U'
+ORDER BY  ComplaintTrackId DESC ;
+
+
+-- check if complaint has already raised
+
+SELECT
+    ComplaintId,
+    ToId,
+    ProductId,
+    ProductName,
+    Batch,
+    Status,
+    ShippedQuantity,
+    ReceivedQuantity,
+    ComplaintCatId,
+    ComplaintSubCatId,
+    FromStoreId,
+    FromStoreName,
+    ToStoreId,
+    ToStoreName,
+    Status,
+    RefToId,
+    CreatedBy,
+    ModifiedBy,
+    DateCreated,
+    DateModified
+FROM
+    tbl_whcms_complaints
+WHERE
+       ProductId = 'VICK0001'
+        AND Batch = '202400'
+        AND FromStoreId = 'INAPHYD00384'
+        AND ToId = '100029';
+
+-- Get all remarks for closed and rejected complaints. RemarkRead status will be 'N' only for closed and rejected complaints
+SELECT c.ComplaintId,c.ToId,c.RefToId,c.Status,c.FromStoreId,c.ToStoreId,
+c.ComplaintCatId,c.ComplaintSubCatId,cr.Remarks,cr.RemarkId,
+cr.RemarkRead
+FROM tbl_whcms_complaints c
+INNER JOIN tbl_whcms_complaint_remarks cr ON cr.ComplaintId = c.ComplaintId
+WHERE c.FromStoreId IN ('INAPHYD00384') AND cr.RemarkRead = 'N' AND c.AssignedTo = 'aravindt'
+ORDER BY cr.RemarkId DESC;
+
+
+-- Insert and Update queries
+
+INSERT INTO `tbl_whcms_complaints` (`ToId`, `ComplaintCatId`, `ComplaintSubCatId`, `ProductId`, `ProductName`, `Batch`, `ShippedQuantity`, `ReceivedQuantity`, `FromStoreId`, `FromStoreName`, `ToStoreId`, `ToStoreName`, `Status`, `CreatedBy`, `DateCreated`)
+VALUES (10010, 2, 7, '', '', '', 0, 0, 'INAPHYD00384', 'PBTA-OHS-HYD-INVENTORY', 'INAPHYD00457', 'MEDPLUS MART MADHAPUR', 'N', 'omprakashr', now());
+
+UPDATE `tbl_whcms_complaints` SET `Status` = 'Y', `ModifiedBy` = 'omprakashr', `DateModified` = '2022-06-22 12:26:28' WHERE `ComplaintId` = 203 AND `Status` = 'N';
+
+INSERT INTO `tbl_whcms_complaints_log` (`ComplaintId`,`ToId`, `ComplaintCatId`, `ComplaintSubCatId`, `ProductId`, `ProductName`, `Batch`, `ShippedQuantity`, `ReceivedQuantity`, `FromStoreId`, `FromStoreName`, `ToStoreId`, `ToStoreName`, `Status`, `CreatedBy`, `DateCreated`)
+VALUES (203,10010, 2, 7, '', '', '', 0, 0, 'INAPHYD00384', 'PBTA-OHS-HYD-INVENTORY', 'INAPHYD00457', 'MEDPLUS MART MADHAPUR', 'N', 'omprakashr', now());
+
+INSERT INTO `tbl_whcms_complaint_track` (`ComplaintId`, `AssignedTo`, `Status`, `CreatedBy`, `DateCreated`)
+VALUES (203, '', 'N', 'omprakashr', now());
+
+INSERT INTO `tbl_whcms_complaint_remarks` (`ComplaintTrackId`, `Remarks`, `CreatedBy`, `DateCreated`)
+VALUES (1404, 'uploaded', 'omprakashr', now());
+
+INSERT INTO `tbl_whcms_complaint_images` (`ComplaintTrackId`, `ImagePath`, `CreatedBy`, `DateCreated`)
+VALUES (1404, '[\"displayprescriptionimages\\/static1\\/whcms-images\\/2022\\/0622\\/P_W_ca922520d338645b72c9810c7e221b42.jpg\"]', 'omprakashr', now());
+
+-- while giving now() in query it takes UTC time, we usaully set +05:30 UTC in php and add the current datetime.
+
+
+ALTER TABLE `tbl_whcms_complaint_remarks` ADD ComplaintId INT NOT NULL AFTER ComplaintTrackId;
+ALTER TABLE `tbl_whcms_complaint_images` ADD ComplaintId INT NOT NULL AFTER ComplaintTrackId;
+ALTER TABLE `tbl_whcms_complaints` ADD AssignedTo varchar(20)  NULL AFTER RefToId;
+ALTER TABLE `tbl_whcms_complaints` ADD `DateAssigned` datetime NULL AFTER `AssignedTo`;
+ALTER TABLE `tbl_whcms_complaints_log` ADD `AssignedTo` VARCHAR(20)  NULL AFTER `RefToId`;
+ALTER TABLE `tbl_whcms_complaints_log` ADD `DateAssigned` datetime NULL AFTER `AssignedTo`;
+
+
+
+-- Onetime changes
+SET SQL_SAFE_UPDATES=0;
+UPDATE tbl_whcms_complaint_remarks r SET r.ComplaintId = (SELECT ComplaintId FROM tbl_whcms_complaint_track WHERE ComplaintTrackId = r.ComplaintTrackId);
+UPDATE tbl_whcms_complaint_images i SET i.ComplaintId = (SELECT ComplaintId FROM tbl_whcms_complaint_track WHERE ComplaintTrackId = i.ComplaintTrackId);
+UPDATE `tbl_whcms_complaints` c set `AssignedTo` = (SELECT `AssignedTo` FROM `tbl_whcms_complaint_track` WHERE `ComplaintId` = c.`ComplaintId` AND `Status` = 'Y' AND `AssignedTo` != '' ORDER BY `ComplaintTrackId` DESC LIMIT 0,1);
+UPDATE `tbl_whcms_complaints_log` cl set `AssignedTo` = (SELECT `AssignedTo` FROM `tbl_whcms_complaint_track` WHERE ComplaintId = cl.`ComplaintId` AND `Status` = 'Y' AND `AssignedTo` != '' ORDER BY `ComplaintTrackId` DESC LIMIT 0,1);
+UPDATE `tbl_whcms_complaints` c set `DateAssigned` = (SELECT `DateCreated` FROM `tbl_whcms_complaint_track` WHERE `ComplaintId` = c.`ComplaintId` AND `Status` = 'Y' AND `AssignedTo` != '' ORDER BY `ComplaintTrackId` DESC LIMIT 0,1);
+UPDATE `tbl_whcms_complaints_log` cl set `DateAssigned` = (SELECT `DateCreated` FROM `tbl_whcms_complaint_track` WHERE `ComplaintId` = cl.`ComplaintId` AND `Status` = 'Y' AND `AssignedTo` != '' ORDER BY `ComplaintTrackId` DESC LIMIT 0,1);
+SET SQL_SAFE_UPDATES=1;
+-- indexes
+
+ALTER TABLE tbl_whcms_complaints
+ADD INDEX IDX_Status (Status ASC),
+ADD INDEX IDX_FromStoreID_DateCreated (FromStoreId ASC, DateCreated ASC);
+
+
+ALTER TABLE tbl_whcms_complaints
+ADD INDEX IDX_ComplaintSubCatId (ComplaintSubCatId ASC);
+
+
+ALTER TABLE tbl_whcms_complaint_category
+ADD INDEX IDX_Status (Status ASC);
+
+
+ALTER TABLE tbl_whcms_complaint_statuses
+ADD INDEX IDX_Status (Status ASC);
+
+
+ALTER TABLE tbl_whcms_complaint_track
+ADD INDEX IDX_ComplaintId (ComplaintId ASC),
+ADD INDEX IDX_Status (Status ASC),
+ADD INDEX IDX_AssignedTo (AssignedTo ASC);
+
+
+ALTER TABLE tbl_whcms_complaint_images
+ADD INDEX IDX_ComplaintTrackId (ComplaintTrackId ASC);
+
+
+ALTER TABLE tbl_whcms_complaints
+ADD INDEX IDX_Toid (ToId ASC);
+
+ALTER TABLE tbl_whcms_complaint_remarks
+ADD INDEX IDX_RemarkRead (RemarkRead ASC);
+
+

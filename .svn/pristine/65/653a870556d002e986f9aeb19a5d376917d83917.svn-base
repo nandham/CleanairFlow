@@ -1,0 +1,21 @@
+<?php
+
+namespace App\Modules\Complaint\Constants;
+
+class ComplaintCategory
+{
+    public const SHORT = "SHORT";
+    public const EXCESS = "EXCESS";
+    public const DAMAGE = "DAMAGE";
+
+    public static function getCategoryIds($categoryId)
+    {
+        if($categoryId == 3) {
+            return  self::SHORT;
+        } elseif($categoryId == 4 || $categoryId == 5) {
+            return  self::EXCESS;
+        } elseif($categoryId == 6) {
+            return  self::DAMAGE;
+        }
+    }
+}

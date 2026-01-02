@@ -1,0 +1,8 @@
+CRITICAL - 2024-12-10 17:49:15 --> Undefined variable: terrirtories
+in APPPATH/Modules/Auth/Services/AuthService.php on line 127.
+ 1 APPPATH/Modules/Auth/Services/AuthService.php(127): CodeIgniter\Debug\Exceptions->errorHandler()
+ 2 APPPATH/Modules/Auth/Controllers/Auth.php(41): app\Modules\Auth\Services\AuthService->userDetail()
+ 3 SYSTEMPATH/CodeIgniter.php(903): app\Modules\Auth\Controllers\Auth->userDetail()
+ 4 SYSTEMPATH/CodeIgniter.php(457): CodeIgniter\CodeIgniter->runController()
+ 5 SYSTEMPATH/CodeIgniter.php(340): CodeIgniter\CodeIgniter->handleRequest()
+ 6 FCPATH/index.php(80): CodeIgniter\CodeIgniter->run()

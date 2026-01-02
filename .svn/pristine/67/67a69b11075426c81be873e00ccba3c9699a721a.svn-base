@@ -1,0 +1,22 @@
+<?php
+
+namespace App\Modules\Complaint\Models;
+
+use CodeIgniter\Model;
+
+class MigrationModel extends Model
+{
+    public function __construct()
+    {
+        $this->db = \Config\Database::connect();
+    }
+
+    public function complaintList()
+    {
+        $getList = $this->db->query("SELECT ComplaintId,ToId,FromStoreId,ToStoreId
+                                     FROM tbl_whcms_complaints 
+                                     WHERE TransferType IS NULL AND RefToId IS NULL ORDER BY ComplaintId DESC limit 50")->getResultArray();
+        $this->db->close();
+        return $getList;
+    }
+}

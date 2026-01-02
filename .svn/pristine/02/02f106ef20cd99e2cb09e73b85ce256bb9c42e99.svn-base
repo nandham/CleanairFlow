@@ -1,0 +1,97 @@
+<?php
+
+namespace app\Modules\Complaint\Controllers;
+
+use CodeIgniter\Controller;
+use App\Modules\Complaint\Services\ComplaintService;
+use App\Modules\Common\Services\CommonService;
+
+class Complaint extends Controller 
+{
+    protected $jsonarr;
+    protected $common_service;
+    protected $complaint_service;
+
+    public function __construct() {
+      $this->complaint_service = new ComplaintService;
+      $this->common_service = new CommonService;
+    }
+
+    public function complaintsList()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->complaint_service->complaintsList($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+    public function validation()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->complaint_service->validation($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    public function productList()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->complaint_service->productList($params); 
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    public function productDetail()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->complaint_service->productDetail($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    public function complaintDetails()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->complaint_service->complaintDetails($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    public function raiseComplaint()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->complaint_service->raiseComplaint($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    public function updateComplaint()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->complaint_service->updateComplaint($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    public function toDetails()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->complaint_service->toDetails($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    public function getRemarks()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->complaint_service->getRemarks($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    // public function getRemarks()
+    // {
+    //   $params = json_decode(file_get_contents("php://input"),true);
+    //   $this->jsonarr = $this->Complaint_service->getRemarks($params);
+    //   $this->common_service->printJson($this->jsonarr);
+    // }
+
+    public function updateRemarks()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->complaint_service->updateRemarks($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+    
+    
+}

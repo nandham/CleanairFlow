@@ -1,0 +1,24 @@
+<?php
+namespace App\Modules\Complaint\Models;
+
+use CodeIgniter\Model;
+
+class CategoryModel extends Model
+{
+    public function __construct()
+    {
+       $this->db= \Config\Database::connect();
+    }
+
+    public function categoryList($params)
+    {
+        $condition = '';
+        if (isset($params['type']) && $params['type'] == "sub_category") {
+            $condition = "AND ParentCatId != 'null'";
+        }
+        $query = $this->db->query("SELECT CatId, ParentCatId, CatName FROM tbl_whcms_complaint_category WHERE Status = 'A' $condition")->getResultArray();
+        $this->db->close();
+        return $query;
+    }
+    
+}

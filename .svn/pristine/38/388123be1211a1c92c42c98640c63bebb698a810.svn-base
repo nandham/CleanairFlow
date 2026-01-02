@@ -1,0 +1,108 @@
+<?php
+
+namespace App\Filters;
+
+use CodeIgniter\Filters\FilterInterface;
+use CodeIgniter\HTTP\RequestInterface;
+use CodeIgniter\HTTP\ResponseInterface;
+use App\Modules\Common\Services\CommonService;
+use CodeIgniter\Events\Events;
+use CodeIgniter\Database\Query;
+
+class FiltersAuth implements FilterInterface
+{
+    protected $jsonarr = [];
+    protected $common_service;
+    protected $benchmark;
+
+    public function __construct()
+    {
+        require_once APPPATH . '/Helpers/jwt_helper.php';
+        require_once APPPATH . '/Helpers/authorization_helper.php';
+        $this->common_service = new CommonService();
+        $this->benchmark = \Config\Services::timer();
+
+    }
+
+    public function before(RequestInterface $request, $arguments = null)
+    {
+        $current_uri_path = "/{$request->uri->getPath()}";//print_r($current_uri_path);exit;
+        $this->benchmark->start($current_uri_path);
+        $environment = '';
+        $environment = getenv('development_environment');
+        if($environment != 'production'){
+            $uri = $current_uri_path;
+            $output = null;
+            $datetime = date('Y-m-d H:i:s');
+            $output .= "\n-- =====[datetime:: {$datetime}]=====\n";
+            $output .= "\n-- URI: " . $uri . "\n";
+            $var_log_directory = getenv('logpath').'/SqlLogs';
+            if (!is_dir($var_log_directory)) {
+                mkdir($var_log_directory, 0775);
+            }
+            $log_file_path = $var_log_directory . '/SqlQuery-' . date('Y-m-d') . '.log';
+            file_put_contents($log_file_path, $output . "\n" , FILE_APPEND);
+        }
+        $auth = true;
+        $headers = getallheaders();
+        $params = json_decode(file_get_contents("php://input"), true);
+
+        if ($current_uri_path == '/auth/userDetail' || $current_uri_path == '/auth/getToken') {
+			$user_Id = $params['user_id'];
+			$user = \AUTHORIZATION::validateToken($user_Id);    
+            $userId = explode('|',$user);
+            $replace = explode('$',$userId[0]);
+	    
+            $params['user_id'] = $replace[0];
+			$params['tenantId'] = $replace[1];
+		}
+        
+        if($current_uri_path != '/auth/userDetail' && $current_uri_path != '/auth/getToken' && $current_uri_path != '/auth/index'
+            && $current_uri_path != '/auth/casLoginUrl' && $current_uri_path != '/auth/logout'
+            && $current_uri_path != '/complaint/generateRefTOId' && $current_uri_path != '/complaint/generateRefTOForPastDates' 
+            && $current_uri_path != '/complaint/updateToType' && $current_uri_path != '/complaint/updateRefToType' 
+            && $current_uri_path != '/complaint/getProductDamages' && $current_uri_path != '/complaint/removeStoreFiles' 
+            && $current_uri_path != '/complaint/generateRefTOForComplaintId' && $current_uri_path != '/complaint/getRemarks'
+            && $current_uri_path != '/common/settings' && $current_uri_path != '/dashboard/complaintGraph' && $current_uri_path != '/dashboard/complaintCount'
+            && $current_uri_path != '/complaint/updateManualrefTo' && $current_uri_path != '/complaint/updateManualRefToManually'
+            && $current_uri_path != '/complaint/updateComplaintQuantity') {
+                $auth = $this->common_service->validateToken($headers,$params);
+        } else {
+            $auth = true; 
+        }
+
+        if ($auth == false) {
+            $response = [];
+            $response['success'] = false;
+            $response['response'] = "Unauthorised User";
+            $this->common_service->printJson($response);
+            exit();
+        } else {
+            if($current_uri_path != '/auth/authenticateCasuser' && $current_uri_path != '/complaint/generateRefTOId' && $current_uri_path != '/auth/casLoginUrl'
+                && $current_uri_path != '/complaint/generateRefTOForPastDates' && $current_uri_path != '/complaint/removeStoreFiles' && $current_uri_path != '/auth/index'
+                && $current_uri_path != '/complaint/updateToType' && $current_uri_path != '/complaint/updateRefToType'  && $current_uri_path != '/auth/logout'
+                && $current_uri_path != '/complaint/getProductDamages' && $current_uri_path != '/complaint/generateRefTOForComplaintId'
+                && $current_uri_path != '/complaint/updateManualRefToManually' && $current_uri_path != '/complaint/updateComplaintQuantity')
+                {
+                    $authenticateUser = $this->common_service->authenticateCasuser($params);
+                    $authenticateUser = true;
+					// if (!$authenticateUser) {
+					// 	$this->jsonarr['IsSuccess'] = false;
+					// 	$this->jsonarr['ErrorObject'] = "Unauthorised User";
+					// 	return $this->printjson($this->jsonarr);
+					// }
+                }
+        }
+    }
+
+    public function after(RequestInterface $request, ResponseInterface $response, $arguments = null)
+    {
+        $currentURIPath = "/{$request->uri->getPath()}";
+        $body = $response->getBody();
+        $this->jsonarr = json_decode($body, true);
+        $this->benchmark->stop($currentURIPath); 
+        $this->jsonarr["process_time"] = substr(timer()->getElapsedTime($currentURIPath), 0, 7);
+        $this->common_service->printJson($this->jsonarr);
+        exit();
+    }
+}

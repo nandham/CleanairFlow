@@ -1,0 +1,24 @@
+<?php
+
+namespace App\Modules\Complaint\Models;
+
+use CodeIgniter\Model;
+
+class StatusModel extends Model {
+    public function __construct()
+    {
+        $this->db = \Config\Database::connect();
+    }
+
+
+    public function getStatuses() 
+    {
+        $result = $this->db->query("SELECT StatusId,StatusName,Description,Status 
+                                    FROM tbl_whcms_complaint_statuses
+                                    WHERE Status = 'A'")->getResultArray();
+        $this->db->close();
+        return $result;
+    }
+
+}
+

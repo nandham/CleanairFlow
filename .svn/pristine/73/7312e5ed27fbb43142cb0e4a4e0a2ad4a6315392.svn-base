@@ -1,0 +1,62 @@
+<?php 
+
+namespace app\Modules\Complaint\Controllers;
+
+use CodeIgniter\Controller;
+use App\Modules\Common\Services\CommonService;
+use App\Modules\Complaint\Services\CronService;
+
+class Cron extends Controller
+{
+    protected $jsonarr;
+    protected $common_service;
+    protected $cron_service;
+
+    public function __construct() {
+      $this->common_service = new CommonService();
+      $this->cron_service = new CronService();
+    }
+
+    public function generateRefTOId()
+    {
+      $this->jsonarr = $this->cron_service->generateRefTOId();
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    public function generateRefTOForPastDates()
+    {
+      $this->jsonarr = $this->cron_service->generateRefTOForPastDates();
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    public function deleteStoreDetails()
+    {
+      $this->jsonarr = $this->cron_service->deleteStoreDetails();
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    public function generateRefTOForComplaintId()
+    {
+      $this->jsonarr = $this->cron_service->generateRefTOForComplaintId();
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    public function updateManualrefTo()
+    {
+      $this->jsonarr = $this->cron_service->updateManualrefTo();
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    public function updateManualRefToManually()
+    {
+      $this->jsonarr = $this->cron_service->updateManualRefToManually();
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    public function updateComplaintQuantity()
+    {
+      $this->jsonarr = $this->cron_service->updateComplaintQuantity();
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+}

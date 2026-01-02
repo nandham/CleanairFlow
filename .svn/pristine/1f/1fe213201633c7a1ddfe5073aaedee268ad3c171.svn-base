@@ -1,0 +1,33 @@
+<?php
+namespace app\Modules\Complaint\Controllers;
+
+use CodeIgniter\Controller;
+use App\Modules\Common\Services\CommonService;
+use App\Modules\Complaint\Services\SettingsService;
+
+class Settings extends Controller
+{
+    protected $jsonarr;
+    protected $common_service;
+    protected $settings_service;
+
+    public function __construct() {
+      $this->common_service = new CommonService();
+      $this->settings_service = new SettingsService();
+    }
+
+    public function settingsList()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->settings_service->settingsList($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+    public function settingsUpdate()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->settings_service->settingsUpdate($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+}
+

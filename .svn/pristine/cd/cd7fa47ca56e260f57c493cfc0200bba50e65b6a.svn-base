@@ -1,0 +1,2050 @@
+<?php
+
+namespace app\Modules\Complaint\Services;
+
+use App\Modules\Common\Services\commonService;
+use App\Modules\Complaint\Models\SettingsModel;
+use App\Modules\Complaint\Models\ComplaintModel;
+use App\Modules\Message\ErrorMessages;
+use App\Modules\Complaint\Constants\ComplaintCategory;
+
+class ComplaintService 
+{
+    protected $jsonarr;
+    protected $common_service;
+    protected $complaint_model;
+    protected $settings_model;
+
+    public function __construct() {
+        $this->complaint_model = new ComplaintModel();
+        $this->settings_model = new SettingsModel();
+        $this->common_service = new commonService();
+    }
+
+    public function raiseComplaint($params)
+    {
+        //TODO - Have to hide the date Replinished for null response in ToId for testing purpose.
+        $isValid = false;
+        if ($params["platform"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "Platform should not be empty";
+        } else if ($params["user_id"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "userid should not be empty";
+        } else {
+            $config = $this->log('mplus_log');
+            $wrong_to_validation = getenv('wrong_to_validation');
+            // if ($config == true){
+            //     //Create the log for request
+            //     $this->common_service->createMplusLog($params,$this->controller,'only request',"takeComplaintRequest");
+            // }
+//            1.'Complaint for some products in the TO';
+//            2.'Wrong TO received';
+//            3.'Short Qty';
+//            4.'Excess Qty';
+//            5.'Excess Product';
+//            6.'Damaged Qty';
+            $data = [];
+            $params['storeid'] = implode(',',$params['storeid']);
+            $count = count($params['complaint']);
+            if($count > 0) {
+                $url = getenv('to_api');
+                $dateReplenished = getenv('dateReplenished');
+                // type = 1 => Complaint for some products in the TO type 2 => Wrong TO received
+                $url = str_replace('%TOID%',$params['complaint'][0]['ToId'],$url);
+                $url = str_replace('%FROMSTORE%', '', $url);
+                $url = str_replace('%TOSTORE%',$params['storeid'],$url);
+                //Get the TOID complaint Details
+                $branch = $this->common_service->mplusCurl($url,$params,'create_complaint','',1,$params);
+                if(!$branch) {
+                    $getToken = $this->common_service->getMplusToken();
+                    $getToken = base64_encode(base64_encode($getToken));
+                    $params['AccessToken'] = $getToken;
+                    $branch = $this->common_service->mplusCurl($url,$params,'create_complaint','',1,$params);
+                }
+                if ($branch['statusCode'] == 'WARNING' && $params['complaint'][0]['complaint_type'] == 2 && $wrong_to_validation == 'true') {
+                    $branch = $this->wrongTo($branch,$params,2);
+                }
+                //check the same batch and ProductId is exists or not
+                $getToDetails = $this->transferOrderDetails($branch);
+            }
+            $validation_response = $this->checkValidationForRaiseComplaint($count,$getToDetails,$params);
+            $isValid = $validation_response['isValid'];
+            unset($this->jsonarr);
+            if ($isValid == true) {
+                $this->jsonarr = $this->complaintInsert($count,$url,$branch,$params);
+            } elseif ($isValid == false) {
+                $this->jsonarr['success'] = $validation_response['success'];
+                $this->jsonarr['response'] = $validation_response['response'];
+            }
+        }
+        // $config = $this->log('mplus_log');
+        // if ($config == true){ //Create the log for response
+        //     $this->common_service->createMplusLog($params,$this->controller,$this->jsonarr,"takeComplaint");
+        // }
+        $this->jsonarr['AccessToken'] = $params['AccessToken'];
+
+        return $this->jsonarr;
+    }
+
+    public function transferOrderDetails($getBranch)
+    {
+        if($getBranch['response'] != "") {
+            $transferDetails = [];
+            $transferOrderDetails = $getBranch['response']['transferOrderDetails'];
+            for ($c = 0; $c < count($transferOrderDetails); $c++) {
+                if (count($transferDetails) >= 1) {
+                    $search = false;
+                    foreach($transferDetails as $key => $value) {
+                        if($transferOrderDetails[$c]['batch'] == $value['batch'] && $transferOrderDetails[$c]['productId'] == $value['productId']) {
+                            $search = $key;
+                            break;
+                        } else {
+                            $search = false;
+                        }
+                    }
+                    // $search = array_search($transferOrderDetails[$c]['batch'], array_column($transferDetails, 'batch'));
+                    // $search1 = array_search($transferOrderDetails[$c]['productId'], array_column($transferDetails, 'productId'));
+                
+                    if (!is_numeric($search)) {
+                        $data['batch'] = $transferOrderDetails[$c]['batch'];
+                        $data['productId'] = $transferOrderDetails[$c]['productId'];
+                        $data['quantity'] = $transferOrderDetails[$c]['quantity'];
+                        $data['productName'] = $transferOrderDetails[$c]['productName'];
+                        array_push($transferDetails, $data);
+                    } elseif (is_numeric($search)) {
+                        $transferDetails[$search]['quantity'] = $transferDetails[$search]['quantity'] + $transferOrderDetails[$c]['quantity'];
+                    }
+                } else {
+                    $transferDetails[0]['batch'] = $transferOrderDetails[$c]['batch'];
+                    $transferDetails[0]['productId'] = $transferOrderDetails[$c]['productId'];
+                    $transferDetails[0]['quantity'] = $transferOrderDetails[$c]['quantity'];
+                    $transferDetails[0]['productName'] = $transferOrderDetails[$c]['productName'];
+                }
+            }
+            $getBranch['response']['transferOrderDetails'] = $transferDetails;
+        }
+        return $getBranch;
+    }
+
+    public function checkValidationForRaiseComplaint($count,$getToDetails,$params)
+    {
+        $dateReplenished = getenv('dateReplenished');
+        $this->jsonarr['isValid'] = false;
+        for ($i=0; $i < $count; $i++) {
+            //Check the complaint exists for that ToId,batch,productId but sub category is not in Product Damaged
+            if($params['complaint'][$i]['sub_complaint_type'] == 7) {
+                $checkComplaint = $this->complaint_model->checkComplaint($params['complaint'][$i]['ToId'], '', '',1);
+                $checkDamagedComplaint = $this->complaint_model->checkComplaint($params['complaint'][$i]['ToId'], '', '',2);
+            } else {
+                //Check the complaint exists for that ToId,batch,productId but sub category is in Product Damaged
+                $checkComplaint = $this->complaint_model->checkComplaint($params['complaint'][$i]['ToId'], $params['complaint'][$i]['Batch'], $params['complaint'][$i]['Product_Id'],1);
+                $checkDamagedComplaint = $this->complaint_model->checkComplaint($params['complaint'][$i]['ToId'], $params['complaint'][$i]['Batch'], $params['complaint'][$i]['Product_Id'],2);
+            }
+
+            if((count($checkComplaint) == 0  &&  $params['complaint'][$i]['sub_complaint_type'] != 6 && count($checkDamagedComplaint) >= 0) ||
+                (count($checkComplaint) >= 0  &&  $params['complaint'][$i]['sub_complaint_type'] == 6 && count($checkDamagedComplaint) == 0) ) {
+                if(isset($getToDetails['statusCode']) && $getToDetails['statusCode'] == 'SUCCESS') {
+                    $replenishedValidation = $getToDetails['response'];
+                    if ($dateReplenished == 'true') {
+                        if ($replenishedValidation['dateReplenished'] && $params['complaint'][$i]['sub_complaint_type'] == 7) {
+                            $this->jsonarr['isValid'] = false;
+                            $this->jsonarr['success'] = false;
+                            $this->jsonarr['response'] = ErrorMessages::error('alreadyReplenished');;
+                            //return $this->common_service->printJson($this->jsonarr);
+                        } elseif(!$replenishedValidation['dateReplenished'] && $params['complaint'][$i]['sub_complaint_type'] == 7) {
+                            $this->jsonarr['isValid'] = true;
+                        } elseif ($replenishedValidation['dateReplenished'] && $params['complaint'][$i]['sub_complaint_type'] != 7) {
+                            //Check the Replenished time
+                            $checkDateReplenished = $this->checkDateReplenished($replenishedValidation['displayDateReplenished']);
+                            if ($checkDateReplenished) {
+                                //Check the Complaint Type based functionality
+                                $type = $this->complaintType($params['complaint'][$i], $replenishedValidation, $params);
+                                if ($type['success'] == true) {
+                                    $this->jsonarr['isValid'] = true;
+                                    if(isset($type['AccessToken'])) {
+                                        $params['AccessToken'] = $type['AccessToken'];
+                                        unset($type['AccessToken']);
+                                    }
+                                } else {
+                                    $this->jsonarr['isValid'] = false;
+                                    //return $this->common_service->printJson($this->jsonarr);
+                                }
+                            } else {
+                                $this->jsonarr['isValid'] = false;
+                                $this->jsonarr['success'] = false;
+                                $this->jsonarr['response'] = ErrorMessages::error('ToIdExpired');
+                            }
+                        } else {
+                            $this->jsonarr['isValid'] = false;
+                            $this->jsonarr['success'] = false;
+                            $this->jsonarr['response'] = ErrorMessages::error('NotReplenished');
+                        }
+                    } else {
+                        //Check the Complaint Type based functionality
+                        $type = $this->complaintType($params['complaint'][$i], $replenishedValidation, $params);
+                        if ($type['success'] == true) {
+                            $this->jsonarr['isValid'] = true;
+                            if(isset($type['AccessToken'])) {
+                                $params['AccessToken'] = $type['AccessToken'];
+                                unset($type['AccessToken']);
+                            }
+                        } else {
+                            //return $this->common_service->printJson($this->jsonarr);
+                        }
+                    }
+                } else {
+                    $this->jsonarr['isValid'] = false;
+                    $this->jsonarr['success'] = false;
+                    $this->jsonarr['response'] = ErrorMessages::error('invalidTo');
+                    //return $this->common_service->printJson($this->jsonarr);
+                }
+            } else {
+                $this->jsonarr['isValid'] = false;
+                $this->jsonarr['success'] = false;
+                $this->jsonarr['response'] = $params['complaint'][$i]['sub_complaint_type'] != 7 ? "Complaint Already Raised. Can't raise again."."(Product Name: ".$params['complaint'][$i]['Product_Name'].")" : "Complaint Already Raised. Can't raise again.";
+                //return $this->common_service->printJson($this->jsonarr);
+            }
+        }
+        return $this->jsonarr;
+    }
+
+    public function complaintType($complaint,$replenishedValidation,$params)
+    {
+        if ($complaint['sub_complaint_type'] == '3' ||   $complaint['sub_complaint_type'] == '4' || $complaint['sub_complaint_type'] == '6'){
+            $searchComplaint = array_search($complaint['Product_Id'],array_column($replenishedValidation['transferOrderDetails'],'productId'));
+            if (is_int($searchComplaint)) {
+                $searchBatch = array_search($complaint['Batch'],array_column($replenishedValidation['transferOrderDetails'],'batch'));
+                if(is_int($searchBatch)) {
+                    if ($complaint['Batch'] == $replenishedValidation['transferOrderDetails'][$searchBatch]['batch']) {
+                        $check = false;
+
+                        foreach($replenishedValidation['transferOrderDetails'] as $keyOrder => $valueOrder) {
+                            if($valueOrder['productId'] == $complaint['Product_Id'] && $valueOrder['batch'] == $complaint['Batch'] && $valueOrder['quantity'] == $complaint['Quantity_Shipped']) {
+                                $check = true;
+                                break;
+                            }
+                        }
+
+                        if($check) {
+                            if ($complaint['sub_complaint_type'] == '3') {
+                                if ($complaint['Quantity_Recieved'] < $complaint['Quantity_Shipped']) {
+                                    $this->jsonarr['success'] = true;
+                                } else {
+                                    $this->jsonarr['success'] = false;
+                                    $this->jsonarr['response'] = ErrorMessages::error('QtyHigher');
+                                }
+                            } elseif ($complaint['sub_complaint_type'] == '4') {
+                                if ($complaint['Quantity_Recieved'] > $complaint['Quantity_Shipped']) {
+                                    $this->jsonarr['success'] = true;
+                                } else {
+                                    $this->jsonarr['success'] = false;
+                                    $this->jsonarr['response'] = ErrorMessages::error('QtyNotHigher');
+                                }
+                            } elseif ($complaint['sub_complaint_type'] == '6') {
+                                if ($complaint['Quantity_Recieved'] <= $complaint['Quantity_Shipped']) {
+                                    $this->jsonarr['success'] = true;
+                                } else {
+                                    $this->jsonarr['success'] = false;
+                                    $this->jsonarr['response'] = ErrorMessages::error('QtyHigher');
+                                }
+                            }
+                        } else {
+                            $this->jsonarr['success'] = false;
+                            $this->jsonarr['response'] = ErrorMessages::error('QtyMismatch');
+                        }
+                    } else {
+                        $this->jsonarr['success'] = false;
+                        $this->jsonarr['response'] = ErrorMessages::error('BatchMismatch');
+                    }
+                } else {
+                    $this->jsonarr['success'] = false;
+                    $this->jsonarr['response'] = ErrorMessages::error('BatchMismatch');
+                }
+            } else {
+                $this->jsonarr['success'] = false;
+                $this->jsonarr['response'] = ErrorMessages::error('ProductIdMismatch');
+            }
+        }  elseif ($complaint['sub_complaint_type'] == '5') {
+            $url = getenv('product_detail');
+            $url = str_replace('%PRODUCTID%',$complaint['Product_Id'],$url);
+            $validateProductId = $this->common_service->mplusCurl($url,$complaint,'product_detail','',1,$params);
+            if(!$validateProductId) {
+                $getToken = $this->common_service->getMplusToken();
+                $getToken = base64_encode(base64_encode($getToken));
+                $params['AccessToken'] = $getToken;
+                $this->jsonarr['AccessToken'] = $getToken;
+                $validateProductId = $this->common_service->mplusCurl($url,$complaint,'product_detail','',1,$params);
+            }
+            if($validateProductId) {
+                if ($complaint['Quantity_Shipped'] == 0 ){
+                    if ($complaint['Quantity_Recieved'] > 0){
+                        $this->jsonarr['success'] = true;
+                    } else {
+                        $this->jsonarr['success'] = false;
+                        $this->jsonarr['response'] = ErrorMessages::error('ReceivedQtyZero');
+                    }
+                } else {
+                    $this->jsonarr['success'] = false;
+                    $this->jsonarr['response'] = ErrorMessages::error('EnteredQtyNotZero');
+                }
+            } else {
+                $this->jsonarr['success'] = false;
+                $this->jsonarr['response'] = ErrorMessages::error('inactiveTo');
+            }
+        }
+        return $this->jsonarr;
+    }
+
+    public function checkDateReplenished($dateReplenished) 
+    {
+        $hours = getenv('dateReplenished_time');
+        $now = date('Y-m-d H:i:s');
+        $datetime1 = new \DateTime($now);
+        $datetime2 = new \DateTime($dateReplenished);
+        $interval = $datetime1->diff($datetime2);
+        if($interval->d == 0 && $hours >= $interval->h) {
+            return true;
+        } elseif ($hours > 24 && $hours <= 48 && $interval->d >= 1 && $interval->d < 3){
+            return true;
+        } elseif ($hours > 48 && $interval->d >= 3){
+            return true;
+        } else {
+            return false;
+        }
+    }
+    public function complaintInsert($count,$url,$branch,$params)
+    {
+        $wrong_to_validation = getenv('wrong_to_validation');
+        for ($i = 0; $i < $count; $i++) {
+            $config = $this->log('medplus_log'); //Raise the Complaint to curl
+            $getToDetails = $this->common_service->mplusCurl($url,$params,'create_complaint','',1,$params);
+            if(!$getToDetails) {
+                $getToken = $this->common_service->getMplusToken();
+                $getToken = base64_encode(base64_encode($getToken));
+                $params['AccessToken'] = $getToken;
+                $getToDetails = $this->common_service->mplusCurl($url,$params,'create_complaint','',1,$params);
+            }
+            if ($getToDetails['statusCode'] == 'WARNING' && $params['complaint'][0]['complaint_type'] == 2 && $wrong_to_validation == 'true') {
+                $getToDetails = $this->wrongTo($branch,$params,2);
+            }
+            //Check the complaint exists for that ToId,batch,productId but sub category is not in Product Damaged
+            if($params['complaint'][$i]['sub_complaint_type'] == 7) {
+                $checkComplaint = $this->complaint_model->checkComplaint($params['complaint'][$i]['ToId'], '', '',1);
+                $checkDamagedComplaint = $this->complaint_model->checkComplaint($params['complaint'][$i]['ToId'], '', '',2);
+            } else {
+                $checkComplaint = $this->complaint_model->checkComplaint($params['complaint'][$i]['ToId'], $params['complaint'][$i]['Batch'], $params['complaint'][$i]['Product_Id'],1);
+                $checkDamagedComplaint = $this->complaint_model->checkComplaint($params['complaint'][$i]['ToId'], $params['complaint'][$i]['Batch'], $params['complaint'][$i]['Product_Id'],2);
+            }
+            //Check the complaint exists for that ToId,batch,productId but sub category is in Product Damaged
+            if (count($checkComplaint) == 0 || (count($checkDamagedComplaint) == 0 && $params['complaint'][$i]['sub_complaint_type'] == 6)) {
+                $getToDetails = $getToDetails['response'];
+                $data = array(
+                    'ToId' => $params['complaint'][$i]['ToId'],
+                    'ComplaintCatId' => $params['complaint'][$i]['complaint_type'],
+                    'ComplaintSubCatId' => $params['complaint'][$i]['sub_complaint_type'],
+                    'ProductId' => $params['complaint'][$i]['sub_complaint_type'] == 7 ? '' : $params['complaint'][$i]['Product_Id'],
+                    'ProductName' => $params['complaint'][$i]['sub_complaint_type'] == 7 ? '' : $params['complaint'][$i]['Product_Name'],
+                    'Batch' => $params['complaint'][$i]['sub_complaint_type'] == 7 ? '' : $params['complaint'][$i]['Batch'],
+                    'ShippedQuantity' => $params['complaint'][$i]['sub_complaint_type'] == 7 ? 0 : $params['complaint'][$i]['Quantity_Shipped'],
+                    'ReceivedQuantity' => $params['complaint'][$i]['sub_complaint_type'] == 7 ? 0 : $params['complaint'][$i]['Quantity_Recieved'],
+                    'FromStoreId' => $getToDetails['fromStore'],
+                    'FromStoreName' => $getToDetails['fromStoreName'],
+                    'ToStoreId' => $params['complaint'][$i]['sub_complaint_type'] == 7 ? $params['storeid'] : $getToDetails['toStore'],
+                    'ToStoreName' => ($params['complaint'][$i]['sub_complaint_type'] != 7) ? $getToDetails['toStoreName'] :
+                    (isset($params['ToStoreIdName']) ? $params['ToStoreIdName']: ''),
+                    'TransferType' => ($getToDetails['invoiced'] == true) ? 'INTERSTATE_TO' : $getToDetails['transferType'],
+                    'Status' => 'N',
+                    'ComplaintClosed' => 'N',
+                    'CreatedBy' => $params['user_id'],
+                    'DateCreated' => date('Y-m-d H:i:s')
+                ); //Insert the data from table
+                $insertId = $this->common_service->insertData('tbl_whcms_complaints', $data);
+                $dataLog = array( 
+                    'ComplaintId' => $insertId,
+                    'ToId' => $params['complaint'][$i]['ToId'],
+                    'ComplaintCatId' => $params['complaint'][$i]['complaint_type'],
+                    'ComplaintSubCatId' => $params['complaint'][$i]['sub_complaint_type'],
+                    'ProductId' => $params['complaint'][$i]['sub_complaint_type'] == 7 ? '' : $params['complaint'][$i]['Product_Id'],
+                    'ProductName' => $params['complaint'][$i]['sub_complaint_type'] == 7 ? '' : $params['complaint'][$i]['Product_Name'],
+                    'Batch' => $params['complaint'][$i]['sub_complaint_type'] == 7 ? '' : $params['complaint'][$i]['Batch'],
+                    'ShippedQuantity' => $params['complaint'][$i]['sub_complaint_type'] == 7 ? 0 : $params['complaint'][$i]['Quantity_Shipped'],
+                    'ReceivedQuantity' => $params['complaint'][$i]['sub_complaint_type'] == 7 ? 0 : $params['complaint'][$i]['Quantity_Recieved'],
+                    'FromStoreId' => $getToDetails['fromStore'],
+                    'FromStoreName' => $getToDetails['fromStoreName'],
+                    'ToStoreId' => $params['complaint'][$i]['sub_complaint_type'] == 7 ? $params['storeid'] : $getToDetails['toStore'],
+                    'ToStoreName' => $getToDetails['toStoreName'],
+                    'Status' => 'N',
+                    'TransferType' => ($getToDetails['invoiced'] == true) ? 'INTERSTATE_TO' : $getToDetails['transferType'],
+                    'ComplaintClosed' => 'N',
+                    'CreatedBy' => $params['user_id'],
+                    'DateCreated' => date('Y-m-d H:i:s')
+                ); //Insert the data from table
+                $insertLogId = $this->common_service->insertData('tbl_whcms_complaints_log', $dataLog);
+                if ($insertId > 0) { //Insert the data from table
+                    $status = array(
+                        'ComplaintId' => $insertId,
+                        'AssignedTo' => '',
+                        'Status' => 'N',
+                        'CreatedBy' => $params['user_id'],
+                        'DateCreated' => date('Y-m-d H:i:s'),
+                    );
+                    $insertStatus = $this->common_service->insertData('tbl_whcms_complaint_track', $status);
+                }
+                if ($insertStatus > 1) { //Insert the data from table
+                    if ($params['complaint'][$i]['sub_complaint_type'] != 7 && (isset($params['complaint'][$i]['remarks']) && $params['complaint'][$i]['remarks'] != '')) {
+                        $remarks = array(
+                            'ComplaintTrackId' => $insertStatus,
+                            'ComplaintId' =>$insertId,
+                            'Remarks' => $params['complaint'][$i]['remarks'],
+                            'RemarkRead' => 'Y',
+                            'CreatedBy' => $params['user_id'],
+                            'DateCreated' => date('Y-m-d H:i:s'),
+                        );
+                        $insertRemarks = $this->common_service->insertData('tbl_whcms_complaint_remarks', $remarks);
+                    }
+                }
+                if(count($params['complaint'][$i]['UploadDocument']) > 0) {  //Insert the data from table
+                    $images = array(
+                        'ComplaintTrackId' => $insertStatus,
+                        'ComplaintId' =>$insertId,
+                        'ImagePath' => json_encode($params['complaint'][$i]['UploadDocument']),
+                        'CreatedBy' => $params['user_id'],
+                        'DateCreated' => date('Y-m-d H:i:s'),
+                    );
+                    $insertImages = $this->common_service->insertData('tbl_whcms_complaint_images', $images);
+                }
+            } else {
+                $this->jsonarr['success'] = false;
+                $this->jsonarr['response'] = "Complaint Already Raised. Can't raise again.(Product Name: ".$params['complaint'][$i]['Product_Name'].")";
+                return $this->common_service->printJson($this->jsonarr);
+            }
+        }
+        unset($this->jsonarr);
+        $this->jsonarr['success'] = true;
+        $this->jsonarr['response'] = ErrorMessages::error('succesfully');
+        return $this->jsonarr;
+    }
+
+    public function wrongTo($request,$params,$type) 
+    {
+        $url = getenv('to_api');
+        $url = str_replace('%TOID%', $request['response']['toId'], $url);
+        $url = str_replace('%FROMSTORE%', '', $url);
+        $url = str_replace('%TOSTORE%', $request['response']['toStore'], $url);
+        $date = strtotime(date('Y-m-d h:i:s'));
+        $config = $this->log('medplus_log');
+
+        //Get the ToId response from curl
+        $branch = $this->common_service->mplusCurl($url, '', 'ToId response', '', 1, $params);
+
+        if (!$branch) {
+            $getToken = $this->common_service->getMplusToken();
+            $getToken = base64_encode(base64_encode($getToken));
+            $params['AccessToken'] = $getToken;
+            $branch = $this->common_service->mplusCurl($url, '', 'ToId response', '', 1, $params);
+        }
+        if ($type == 1) {
+            if ($branch['statusCode'] == 'SUCCESS' && $branch['response'] != null && $branch['response']['transferType'] != "CMS_TO") {
+                //Check the same batch and productId is exists more than one time if exists then removed
+                $this->jsonarr = $this->checkValidation($params,$branch);
+            } elseif ($branch['statusCode'] == 'SUCCESS' && $branch['response'] != null && $branch['response']['transferType'] == "CMS_TO") {
+                $this->jsonarr["success"] = false;
+                $this->jsonarr["response"] = ErrorMessages::error('refToValid');
+            } elseif ($branch['statusCode'] == "ERROR") {
+                $this->jsonarr["success"] = false;
+                $this->jsonarr["response"] = $branch['message'];
+            } else {
+                $this->jsonarr["success"] = false;
+                $this->jsonarr["response"] = ErrorMessages::error('ToNotExist');
+            }
+        } else {
+            $this->jsonarr = $branch;
+        }
+        return $this->jsonarr;
+    }
+
+    public function checkValidation($params,$branch) 
+    {
+        $dateReplenished = getenv('dateReplenished');
+        $getBranch = $this->transferOrderDetails($branch);
+        if ($params['type'] == 2) {
+            //Check the given FromStoreId,ProductId,Batch to complaint raised or not
+            $checkExists = $this->complaint_model->checkExists($params, 2);
+            if (count($checkExists) > 0) {
+                $this->jsonarr["success"] = false;
+                $this->jsonarr["response"] = "Complaint Already Raised. Can't raise again";
+            }
+        } elseif ($params['type'] == 1) {
+            if ($params['complaint_type'] == 1) {
+                if ($getBranch['response']['toStore'] == $params['ToStoreId']) {
+                    if ($dateReplenished == 'true') {
+                        if ($getBranch['response']['dateReplenished']) {
+                            //Check Replenished completed time
+                            $checkDateReplenished = $this->checkDateReplenished($getBranch['response']['displayDateReplenished']);
+                            if ($checkDateReplenished) {
+                                $this->jsonarr["success"] = true;
+                                $this->jsonarr["response"] = $getBranch['response'];
+                            } else {
+                                $this->jsonarr["success"] = false;
+                                $this->jsonarr["response"] = ErrorMessages::error('ToIdExpired');
+                            }
+                        } else {
+                            $this->jsonarr["success"] = false;
+                            $this->jsonarr["response"] = ErrorMessages::error('NotReplenished');
+                        }
+                    } else {
+                        $this->jsonarr["success"] = true;
+                        $this->jsonarr["response"] = $getBranch['response'];
+                    }
+                } else {
+                    $this->jsonarr["success"] = false;
+                    $this->jsonarr["response"] = ErrorMessages::error('invalidTo');
+                }
+            } elseif ($params['complaint_type'] == 2) {
+                if ($getBranch['response']['toStore'] != $params['ToStoreId']) {
+                    if ($dateReplenished == 'true') {
+                        if (!$getBranch['response']['dateReplenished']) {
+                            $this->jsonarr["success"] = true;
+                            $this->jsonarr["response"] = $getBranch['response'];
+                        } else {
+                            $this->jsonarr["success"] = false;
+                            $this->jsonarr["response"] = ErrorMessages::error('alreadyReplenished');
+                        }
+                    } else {
+                        $this->jsonarr["success"] = true;
+                        $this->jsonarr["response"] = $getBranch['response'];
+                    }
+                } else {
+                    $this->jsonarr["success"] = false;
+                    $this->jsonarr["response"] = ErrorMessages::error('ToNotBelongs');
+                }
+            } elseif ($params['type'] == 3) {
+                $this->jsonarr["success"] = true;
+                $this->jsonarr["response"] = $getBranch['response'];
+            }
+        }
+        return $this->jsonarr;
+    }
+
+    public function complaintsList($params)
+    { 
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Platform should not be empty";
+        } elseif (count($params['role_id']) < 0) {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Role id should not be empty";
+        } elseif ($params['user_id'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "User id should not be empty";
+        } elseif ($params['pageno'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Pageno should not be empty";
+        } elseif ($params['recordsperpage'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Recordsperpage should not be empty";
+        } else { 
+            if(count($params['storeId']) > 0) {
+                $category_id = false;
+                $complaintStoreIds = $complaintIds = [];
+                // $config = $this->log('mplus_log');
+                // if ($config == true){
+                //     $this->common_service->createMplusLog($params,$this->controller,'only request',"complaintsList");
+                // }
+                if (isset($params['SearchStoreId']) && is_array($params['SearchStoreId']) && count($params['SearchStoreId']) != 0) {
+                    $params['storeId'] = $params['SearchStoreId'];
+                }
+                if(!is_numeric(array_search("ROLE_SO_PHARMA_SALES_ASST",$params['role_id'])) &&
+                    !is_numeric(array_search("ROLE_SO_POS_SALE_PERSON",$params['role_id']))) {
+                    if (count($params['storeId']) != 0) {
+                        $store_id = [];
+                        if(array_search("ROLE_WH_CMS_VALIDATE_COMPLAINT",$params['role_id'])) {
+                            if($params['categoryId'] == 1) {
+                                $category_id = true;
+                            }
+                        }
+                    }
+                }
+                $getSetting = $this->settings_model->getSettings();
+                $condition = $this->listComplaintsCondition($params,$getSetting,$category_id);
+                $params = $condition['request'];
+                $fromStoreList = $this->complaint_model->complaintsList($condition['searchCondition'],$condition['orderCondition'],$params,1,$condition['dates']);
+                foreach($fromStoreList as $ky => $vl) {
+                    array_push($complaintStoreIds,$vl['FromStoreId'],$vl['ToStoreId']);
+                }
+                $totalCount = $this->complaint_model->complaintsList($condition['searchCondition'],$condition['orderCondition'],$params,2,$condition['dates']);
+                foreach ($fromStoreList as $key =>$value){
+                    array_push($complaintIds,$value['ComplaintId']);
+                    $fromStoreList[$key]['UploadDocument'] = array();
+                    if($getSetting[0]['AllowStoreSupervisor'] == 'Y') {
+                        $type_id = explode(',',(string)$getSetting[0]['ComplaintCategoryId']);
+                        $check = in_array($value['ComplaintSubCatId'],$type_id);
+                        if ($check) {
+                            $fromStoreList[$key]['SettingsStatus'] = '1';
+                        }
+                    }
+                }
+                $complaintIds = implode(',',$complaintIds);
+                if($complaintIds) {
+                    $imageDetails = [];
+                    $getImages = $this->complaint_model->getComplaintImages($complaintIds);
+                    $getToken = $this->common_service->getMplusToken();
+                    $getToken = base64_encode(base64_encode($getToken));
+                    $data['AccessToken'] = $getToken;
+                    $logicalName = $this->imgaeBaseName($getImages,$data);
+                    foreach($getImages as $key => $v) {
+                        $getComplaintImages = json_decode($v['ImagePath']); 
+                        if(isset($getComplaintImages[0]->imagePath) && $getComplaintImages[0]->imagePath != '') {
+                            foreach($getComplaintImages as $key => $prefixImagePath){
+                                $baseServerName = $prefixImagePath -> imageServerName;
+                                $search = array_search($baseServerName,array_column($logicalName,'serverName'));
+                                $prefixImagePath -> imagePath = $logicalName[$search]['imageBasePath'].'/'.$prefixImagePath -> imagePath;
+                                $prefixImagePath -> thumbnailPath = $logicalName[$search]['imageBasePath'].'/'.$prefixImagePath -> thumbnailPath;
+                            }
+                            $search = array_search($v['ComplaintId'],array_column($fromStoreList,'ComplaintId'));
+                            if(is_int($search)) {
+                                $fromStoreList[$search]['UploadDocument'] = array_merge($fromStoreList[$search]['UploadDocument'],$getComplaintImages);
+                                $fromStoreList[$search]['UploadDocument'] = array_values(array_filter($fromStoreList[$search]['UploadDocument']));
+                            }
+                        } else {
+                           $decodeComplaintImage = json_decode($v['ImagePath']);
+                            if(isset($decodeComplaintImage[0][0]) && is_array($decodeComplaintImage[0][0]) === true) {
+                                $complaintImages = $decodeComplaintImage[0][0];
+                            } elseif(isset($decodeComplaintImage[0]) && is_array($decodeComplaintImage[0]) === true) {
+                                $complaintImages = $decodeComplaintImage[0];
+                            }
+                            $thumbnailPathImage = $originalImage = $complaintImages[0];
+                            $thumbnailPath = explode('/',$thumbnailPathImage);
+                            $thumbnailPath = array_replace($thumbnailPath, [5 => 'tn_'.$thumbnailPath[5]]);
+                            $thumbnailPath = implode('/', $thumbnailPath);
+                            $imageName = explode('.',$originalImage);
+                            $originalImageName = 'Screenshot from'." ".date('Y-m-d')." ".$v['ComplaintId'].".".$imageName[1];
+                            $baseServerName = getenv('logicalName');
+                            $search = array_search($baseServerName, array_column($logicalName,'serverName'));
+                            $imageDetails[] = (object) array(
+                                'imagePath' => $logicalName[$search]['imageBasePath'].'/'.$complaintImages[0],
+                                'thumbnailPath' => $logicalName[$search]['imageBasePath'].'/'.$thumbnailPath,
+                                'originalImageName' => $originalImageName,
+                                'imageServerName' => getenv('logicalName')
+                            );
+                            $search = array_search($v['ComplaintId'],array_column($fromStoreList,'ComplaintId'));
+                            if(is_int($search) && count($imageDetails) > 0) {
+                                $fromStoreList[$search]['UploadDocument'] = array_merge($fromStoreList[$search]['UploadDocument'],$imageDetails);
+                                $fromStoreList[$search]['UploadDocument'] = array_values(array_filter($fromStoreList[$search]['UploadDocument']));
+                            }
+                            unset($imageDetails);
+                        }
+                    }
+                }
+                if ($fromStoreList) {
+                    $this->jsonarr["success"] = true;
+                    $this->jsonarr["response"]['data'] = $fromStoreList;
+                    $this->jsonarr["response"]['total'] = $totalCount['count'];
+                } else {
+                    $this->jsonarr["success"] = true;
+                    $this->jsonarr["response"]['data'] = [];
+                    $this->jsonarr["response"]['total'] = 0;
+                }
+                // $config = $this->log('mplus_log');
+                // if ($config == true){
+                //     $this->common_service->createMplusLog($params,$this->controller,$this->jsonarr,"complaintsList");
+                // }
+            } else {
+                $this->jsonarr["success"] = true;
+                $this->jsonarr["response"]['data'] = [];
+                $this->jsonarr["response"]['total'] = 0;
+            }
+        }
+        $this->jsonarr['AccessToken'] = $params['AccessToken'];
+        // $this->common_service->createMplusLog('',$this->controller,$this->jsonarr["processing_time"],"complaintsList");
+        return $this->jsonarr;
+    }
+
+    public function imgaeBaseName($comaplaintData,$data) {
+        $serverName = array(getenv('logicalName'));
+        $base_url = getenv('image_path');
+        $logicalName = [];
+        foreach($comaplaintData as $key => $imageData) {
+                $decode_image = json_decode($imageData['ImagePath']);   
+                $getServerName  = array_unique(array_column($decode_image,'imageServerName'));
+                if(!empty($getServerName)) {
+                    array_push($serverName,$getServerName[0]);
+                }
+                unset($getServerName);
+        }
+        
+        foreach($serverName as $key1 => $server) {
+            $basepath_url = str_replace('%LOGICALNAME%', $server, $base_url);
+            $server_response = $this->common_service->mplusCurl($basepath_url,'','getimagePath','',1,$data);
+            if (isset($server_response['statusCode']) && $server_response['statusCode'] == 'SUCCESS') {  
+                $var['serverName'] = $server;
+                $var['imageBasePath'] = $server_response['response'];
+                array_push($logicalName ,$var);
+                unset($var);
+            }
+        }
+        return $logicalName;
+    }
+    public function listComplaintsCondition($params,$getSetting,$category_id)
+    {
+        $overDue = getenv('overdue_date');
+        $defaultComplaintDays = getenv('defaultComplaintDays');
+        $overDueDate = '-'.$overDue.' days';
+        $dates['overDueDate'] = date('Y-m-d',strtotime($overDueDate));
+        $dates['currentDay'] = date('Y-m-d',strtotime('+1 days'));
+        $lastDateCondition = '-'.$defaultComplaintDays.' days';
+        $dates['lastDay'] = date('Y-m-d',strtotime('+1 days',strtotime($lastDateCondition)));
+        $validationCondition = '-'.getenv('validation_overdue_days').' days';
+        $dates['overdue_validation'] = date('Y-m-d',strtotime($validationCondition));
+        $implode = implode("','", $params['storeId']);
+        $params['storeId'] = "'".$implode."'";
+        if(is_array($params['WarehouseId'])) {
+            $warehouseImplode = implode("','", $params['WarehouseId']);
+            $params['WarehouseId'] = "'".$warehouseImplode."'";
+        } else {
+            $params['WarehouseId'] = "'".$params['WarehouseId']."'";
+        }
+        if(is_array($params['ComplaintCatId'])) {
+            $params['ComplaintCatId'] = implode(",", $params['ComplaintCatId']);
+        }
+        if(is_array($params['status']) && !is_numeric(array_search('D',$params['status']))) {
+            $statusImplode = implode("','", $params['status']);
+            $params['status'] = "'".$statusImplode."'";
+        } elseif(is_array($params['status']) && is_numeric(array_search('D',$params['status']))) {
+            array_push($params['status'],'N');
+            array_push($params['status'],'Y');
+            $params['status'] = array_unique($params['status']);
+            $statusImplode = implode("','", $params['status']);
+            $params['status'] = "'".$statusImplode."'";
+        } else {
+            $params['status'] = "'".$params['status']."'";
+        }
+        $wheres = $response = array();
+        $searchCondition = $orderCondition = '';
+        if (isset($params['ToId']) && $params['ToId'] != '') {
+            $wheres[] = "(ToId = '{$params['ToId']}' OR RefToId = '{$params['ToId']}')";
+        }
+        if ((is_numeric(array_search("ROLE_SO_PHARMA_SALES_ASST",$params['role_id'])) ||
+            is_numeric(array_search("ROLE_SO_POS_SALE_PERSON",$params['role_id']))) && $params['storeId'] != '') {
+            $wheres[] = "ToStoreId = {$params['storeId']}";
+        }
+        if (is_numeric(array_search("ROLE_WH_CMS_VIEW_COMPLAINT",$params['role_id'])) && $params['storeId'] != '') {
+            if ($category_id){
+                $wheres[] = "ToStoreId IN ({$params['storeId']})";
+            } else {
+                $wheres[] = "FromStoreId IN ({$params['storeId']})";
+            }
+        }
+        if(isset($params['WarehouseId']) && $params['WarehouseId'] != '' && $params['WarehouseId'] != "''") {
+            $wheres[] = "FromStoreId IN ({$params['WarehouseId']})";
+        }
+        if (isset($params['FromStoreId']) && !empty($params['FromStoreId'])) {
+            $wheres[] = "FromStoreId = '{$params['FromStoreId']}'";
+        }
+        if (isset($params['ToStoreId']) && !empty($params['ToStoreId'])) {
+            $wheres[] = "ToStoreId = '{$params['ToStoreId']}'";
+        }
+        if (isset($params['ComplaintId']) && !empty($params['ComplaintId'])) {
+            if(is_numeric($params['ComplaintId'])) {
+                $wheres[] = "c.ComplaintId = {$params['ComplaintId']}";
+            } else {
+                $wheres[] = "c.ComplaintId = 0";
+            }
+        }
+        if (isset($params['ComplaintCatId']) && !empty($params['ComplaintCatId'])) {
+            $wheres[] = "c.ComplaintSubCatId IN ({$params['ComplaintCatId']})";
+        }
+        if (isset($params['ProductId']) && !empty($params['ProductId'])) {
+            $wheres[] = "c.ProductId LIKE '%{$params['ProductId']}%'";
+        }
+        if (isset($params['ProductName']) && !empty($params['ProductName'])) {
+            $wheres[] = "c.ProductName LIKE '%{$params['ProductName']}%'";
+        }
+        if (isset($params['CreatedBy']) && !empty($params['CreatedBy'])) {
+            $wheres[] = "c.CreatedBy LIKE '%{$params['CreatedBy']}%'";
+        }
+        if (isset($params['status']) && $params['status'] != '' && $params['status'] != "''") {
+            if(strpos($params['status'],'D')) {
+                $wheres[] = "c.status IN  (" . $params['status'] . ") AND c.DateCreated < '{$dates['overDueDate']}'";
+            } elseif ($params['status'] == "'N','B'" ) {
+                $wheres[] = "c.status IN ({$params['status']}) AND c.DateCreated < '{$dates['overdue_validation']}' ";
+            }else {
+                $wheres[] = "c.status IN ({$params['status']})";
+            }
+        }
+        if (isset($params['FromDate']) && !empty($params['FromDate']) && isset($params['ToDate']) && empty($params['ToDate'])) {
+            $wheres[] = "c.DateCreated >= '{$params['FromDate']}'";
+        }
+        if(isset($params['FromDate']) && !empty($params['FromDate']) && isset($params['ToDate']) 
+           && !empty($params['ToDate']) && $params['FromDate'] != $params['ToDate']) {
+            $params['ToDate'] = date('Y-m-d',strtotime('+1 days',strtotime($params['ToDate'])));
+            $wheres[] = "c.DateCreated BETWEEN '{$params['FromDate']}' AND '{$params['ToDate']}'";
+        }
+        if(isset($params['FromDate']) && !empty($params['FromDate']) && isset($params['ToDate']) && !empty($params['ToDate'])
+            && $params['FromDate'] == $params['ToDate']) {
+            $wheres[] = "c.DateCreated BETWEEN '{$params['FromDate']} 00:00:00' AND '{$params['ToDate']} 23:59:59'";
+        }
+        if (isset($params['FromDate']) && empty($params['FromDate']) && isset($params['ToDate']) && !empty($params['ToDate'])) {
+            $wheres[] = "c.DateCreated <= '{$params['ToDate']}'";
+        }
+        if(isset($params['sort_type']) && $params['sort_type'] != "" && isset($params['sort_field']) && $params['sort_field'] != "") {
+            $orderCondition = "ORDER BY ".$params['sort_field']." ".$params['sort_type'];
+        } else {
+            $orderCondition = "ORDER BY c.DateCreated DESC";
+        }
+        //store supervisor filter
+        if (is_numeric(array_search("ROLE_WH_CMS_VALIDATE_COMPLAINT", $params['role_id']))) {
+            if(count($getSetting) > 0 && $getSetting[0]['AllowStoreSupervisor'] == 'Y'){
+                $wheres[] = "c.ComplaintSubCatId IN ({$getSetting[0]['ComplaintCategoryId']})";
+            } elseif ($getSetting[0]['AllowStoreSupervisor'] == 'N') {
+                $wheres[] = "c.Status IN ('B') AND c.DateCreated < '{$dates['overdue_validation']}' ";
+            }  
+        }
+        if (count($wheres) > 0) {
+            $searchCondition = implode(" AND ", $wheres);
+        }
+        $response['searchCondition'] = $searchCondition;
+        $response['orderCondition'] = $orderCondition;
+        $response['request'] = $params;
+        $response['dates'] = $dates;
+        return $response;
+    }
+
+    // balance start
+    public function updateComplaint($params) 
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Platform should not be empty";
+        } elseif (count($params['role_id']) < 0) {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Role id should not be empty";
+        } elseif ($params['user_id'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "User id should not be empty";
+        } elseif ($params['ComplaintId'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "ComplaintId Should not be empty";
+        } else {
+            $image_multiple_upload = $updateValidation = false;
+            // $config = $this->log('mplus_log');
+            // if ($config == true) {
+            //     $this->common_service->createMplusLog($params, $this->controller, 'only request', "updateComplaint");
+            // }
+            $params['ComplaintId'] = implode(',',$params['ComplaintId']); 
+
+            $checkTrack = $this->complaint_model->checkTrack($params); // check complaint already picked by someone for this (productID,batchId,FromStoreId)
+            $checkExists = $this->complaint_model->checkExists($params,1); // To get Complaint Details
+            foreach($checkTrack as $key => $trackValue) {
+                unset($checkTrack[$key]['ComplaintTrackId']);
+            }
+            $checkTrack = array_values(array_map("unserialize", array_unique(array_map("serialize", $checkTrack))));
+            if (is_numeric(array_search("ROLE_WH_CMS_APPROVE_DISAPPROVE_COMPLAINT",$params['role_id'])) 
+                && $params['Status'] == 'M' && $params['remarks_only'] == 0 
+                && isset($checkExists[0]['TransferType']) && ($checkExists[0]['TransferType'] == 'SALEORDER' 
+                || $checkExists[0]['TransferType'] == "WEBORDER" || $checkExists[0]['TransferType'] == "INTERSTATE_TO")){  
+                if (count($checkTrack) > 0 && $checkTrack[1]['Status'] == 'Y') {
+                    $this->response = $this->manualRefTo($params,$checkExists);
+                } elseif (count($checkTrack) > 0 && $checkTrack[1]['Status'] == 'R') {
+                    $update = array(
+                        'Status' => 'R',
+                        'ModifiedBy' => $params['user_id'],
+                        'DateModified' => date('Y-m-d H:i:s')
+                    );
+                    $update_condition = array('ComplaintId' => $params['ComplaintId']);
+                    $this->common_service->updateData('tbl_whcms_complaints', $update, $update_condition);
+                    $insertTrack = $this->updateTrackData($params,NULL,'','',1);
+                    $this->jsonarr['success'] = true;
+                    $this->jsonarr["response"] = "Complaint updated successfully";
+                } else {
+                   $this->jsonarr['success'] = false;
+                   $this->jsonarr['response'] = "Something went to wrong please try again after some time";
+                }                
+            } else {
+                $checkExists = $this->complaint_model->checkExists($params,1); // To get Complaint Details
+                $var = $ComplaintId = [];
+                if(is_numeric(array_search("ROLE_WH_CMS_PICK_COMPLAINT",$params['role_id']))
+                       && $params['Status'] == 'Y' && $params['remarks_only'] == 0) {
+                        foreach($checkExists as $key => $exists) {
+                            if($exists['Status'] != 'N' && $exists['Status'] != 'B') {
+                                $ComplaintId = explode(',',$params['ComplaintId']);
+                                $search = array_search($exists['ComplaintId'],$ComplaintId);
+                                if(is_numeric($search)) {
+                                    array_push($var,$ComplaintId[$search]);
+                                }
+                            }
+                        }
+                        if(count($ComplaintId) > 0) {
+                            $params['ComplaintId'] = implode(',',array_diff($ComplaintId,$var));
+                        }
+                }
+                $checkAssigned = $this->complaint_model->getAssignedUsers($params['ComplaintId']);
+                if($params['AssignedTo'] == '') {
+                    $params['AssignedTo'] = $checkExists[0]['AssignedTo'];
+                }
+                if (count($checkAssigned) > 0 && $checkAssigned[0]['AssignedTo'] != $params['user_id']
+                    && is_numeric(array_search("ROLE_WH_CMS_PICK_COMPLAINT",$params['role_id']))
+                    && !is_numeric(array_search("ROLE_WH_CMS_APPROVE_DISAPPROVE_COMPLAINT",$params['role_id']))) {
+                    $this->jsonarr['success'] = false;
+                    $this->jsonarr['response'] = "Complaint Assigned to Someone else";
+                } else {
+                    if ($params['Status'] == "Y" && $params['remarks_only'] != 1 && !is_numeric(array_search("ROLE_WH_CMS_APPROVE_DISAPPROVE_COMPLAINT",$params['role_id']))) {  // stauts => y are Assigned
+                        if (count($checkExists) > 0) {  // any track details here in db then throw error
+                            if ($checkExists[0]['Status'] == 'Y') {
+                                $this->jsonarr['success'] = false;
+                                $this->jsonarr['response'] = "Complaint Already Picked by Someone";
+                                return $this->common_service->printJson($this->jsonarr);
+                            }
+                        }
+                    }
+                    if (is_numeric(array_search("ROLE_WH_CMS_PICK_COMPLAINT",$params['role_id'])) &&
+                        !is_numeric(array_search("ROLE_WH_CMS_APPROVE_DISAPPROVE_COMPLAINT",$params['role_id'])) &&
+                        ($params['Status'] == 'M' || $params['Status'] == 'R') && $params['remarks_only'] == 0) {  // only for supervisor
+                            $complaintTrackId= $this->updateTrackData($params,$checkExists,'','',4);
+                            $params['Status'] = 'P';
+                    }
+                    $update_details = $this->updateComplaintDetails($checkTrack,$checkExists,$params);
+                    $checkExists = $update_details['complaint_detail'];
+                    $params = $update_details['request'];
+                    $updateValidation = $update_details['update_validation'];
+                    $reopen_condition = $update_details['reopen_condition'];
+                    $complaintTrackId = $this->updateTrackData($params,$checkExists,'','',2);
+
+                    $this->updateRemarksData($params,$checkExists,$complaintTrackId);
+                    if (isset($updateValidation['statusCode']) && $updateValidation['statusCode'] == 'SUCCESS') { // $updateValidation are successfully and status is closed create new record for track table
+                        $complaintTrackId= $this->updateTrackData($params,$checkExists,'','',3);
+                    }
+                    if (count($params['UploadDocument']) > 0) {
+                        $image_id = $this->updateComplaintImages($params,$complaintTrackId[0]['ComplaintTrackId']);
+                        if ($image_id > 0) {
+                            $image_multiple_upload = true; }
+                    }
+                    $complaintTrackId= $this->updateTrackData($params,$checkExists,$reopen_condition,$checkTrack,5);
+                    if (count($params['UploadDocument']) > 0){
+                        if (!$image_multiple_upload) {
+                            $getcomplaintTrackId = $this->complaint_model->getTrackId($params['ComplaintId'],2);            
+                            $this->updateComplaintImages($params,$getcomplaintTrackId[0]['ComplaintTrackId']);
+                        }
+                    }
+                    $this->jsonarr = $this->updateComplaintData($updateValidation,$params); 
+                    // $config = $this->log('mplus_log');
+                    // if ($config == true) {
+                    //     $this->common_service->createMplusLog($params, $this->controller, $this->jsonarr, "updateComplaint");
+                    // }
+                }
+            }
+        }
+        $this->jsonarr['AccessToken'] = $params['AccessToken'];
+        // $this->common_service->createMplusLog('', $this->controller, $this->jsonarr["processing_time"], "updateComplaint");
+        return $this->jsonarr;
+    }
+
+    public function updateRemarksData($params,$checkExists,$complaintTrackId)
+    {
+        $params['ComplaintId'] = explode(',',$params['ComplaintId']);
+        if(count($params['ComplaintId']) > 1)
+        {
+            foreach($complaintTrackId as $m => $trackId)
+            {
+                foreach($params['ComplaintId'] as $n => $complaintId)
+                {
+                    if($trackId['ComplaintId'] == $complaintId)
+                    {
+                        $data[$m] = array(
+                            'ComplaintId' => $trackId['ComplaintId'],
+                            'Remarks' => $params['Remarks'],
+                            'CreatedBy' => $params['user_id'],
+                            'DateCreated' => date('Y-m-d H:i:s'),
+                            'ComplaintTrackId' => $trackId['ComplaintTrackId'],
+                            'RemarkRead' => 'Y'
+                        );
+                    }
+                }
+            }
+            $this->common_service->bulkInsert('tbl_whcms_complaint_remarks',$data);
+        } else {
+            $data = array(
+                'ComplaintId' => $params['ComplaintId'][0],
+                'Remarks' => $params['Remarks'],
+                'CreatedBy' => $params['user_id'],
+                'DateCreated' => date('Y-m-d H:i:s')
+            );
+
+            if (is_numeric(array_search("ROLE_SO_POS_SALE_PERSON",$params['role_id']))
+            && ($params['Status'] == 'R' || ($params['Status'] == 'U' && $checkExists[0]['Status'] == 'R'))
+            && ($params['Remarks'] != '')) {
+                $getTrackId = $this->complaint_model->getTrackId($params['ComplaintId'][0],1);
+                $data['ComplaintTrackId'] = $getTrackId[0]['ComplaintTrackId'];
+                $data['RemarkRead'] = 'N';
+            } else {
+                $getTrackIds = $this->complaint_model->getTrackId($params['ComplaintId'][0],1);
+                $data['ComplaintTrackId'] = $getTrackIds[0]['ComplaintTrackId'];
+                $data['RemarkRead'] = 'Y';
+            }
+            $this->common_service->insertData('tbl_whcms_complaint_remarks',$data);
+        }
+
+        return true;
+    }
+    public function updateTrackData($params,$checkExists,$reopen_condition,$checkTrack,$type)
+    {
+        $params['ComplaintId'] = explode(',',$params['ComplaintId']);
+        foreach($params['ComplaintId'] as $j => $updateTrackComplaintId)
+        {
+            $data[$j] = array(
+                'ComplaintId' => $updateTrackComplaintId,
+                'CreatedBy' => $params['user_id'],
+                'DateCreated' => date('Y-m-d H:i:s')
+            );
+            if ($type == 1) {
+                $data[$j]['Status'] = 'M';
+                $data[$j]['AssignedTo'] = '';
+            }
+            if(isset($checkExists) && count($checkExists) > 0) {
+                foreach($checkExists as $k => $exists)
+                {
+                    if($updateTrackComplaintId == $exists['ComplaintId']) {
+                        if($type == 2) {
+                            if(!is_numeric(array_search("ROLE_WH_CMS_APPROVE_DISAPPROVE_COMPLAINT",$params['role_id']))
+                              && !is_numeric(array_search("ROLE_SO_POS_SALE_PERSON",$params['role_id']))) {
+                                $assignedTo = $params['AssignedTo'];
+                            } elseif(is_numeric(array_search("ROLE_WH_CMS_APPROVE_DISAPPROVE_COMPLAINT",$params['role_id']))
+                                && $params['Status'] == 'Y') {
+                                $assignedTo = $params['AssignedTo'];
+                            } else {
+                                $assignedTo = '';
+                            }
+                            $data[$j]['AssignedTo'] = $params['Status'] == 'B' ? $params['user_id'] : $assignedTo;
+                            $data[$j]['Status'] = $params['remarks_only'] == 1 ? $exists['Status'] : $params['Status'];
+                            if ($params['Status'] == 'O') {   // if status => 'O' are reopen  assign by AssignedTo are empty string
+                                $data[$j]['AssignedTo'] = '';
+                            }
+                            if($params['Status'] == 'R' && is_numeric(array_search("ROLE_WH_CMS_APPROVE_DISAPPROVE_COMPLAINT",$params['role_id']))) {
+                                $data[$j]['AssignedTo'] = '';
+                            }
+                            if ($params['Status'] == 'S' && isset($params['Reason']) && $params['Reason'] != '') {
+                                $data[$j]['ReasonId'] = $params['Reason'];
+                            }
+                        } elseif ($type == 3) {
+                            $checkExists[$k]['Status'] = 'C';
+                            $checkExists[$k]['AssignedTo'] = $params['remarks_only'] != 1 && $params['Status'] == 'Y' ? $params['AssignedTo'] : $checkExists[$k]['AssignedTo'];
+                            $checkExists[$k]['DateAssigned'] = $params['remarks_only'] != 1 && $params['Status'] == 'Y' ? date('Y-m-d H:i:s') : $checkExists[$k]['DateAssigned'];
+                            $this->common_service->insertData('tbl_whcms_complaints_log', $checkExists[$k]);
+                            $data[$j]['AssignedTo'] = '';
+                            $data[$j]['Status'] = 'C';
+                        } elseif ($type == 4){
+                            $data[$j]['AssignedTo'] = $params['AssignedTo'];
+                            $data[$j]['Status'] = $params['Status'];
+                        } elseif ($type == 5){
+                            if ($params['Status'] == 'O') {
+                                $checkExists[$k]['Status'] = 'Y';
+                                $checkExists[$k]['AssignedTo'] = $checkExists[0]['AssignedTo'];
+                                $checkExists[$k]['DateAssigned'] = $checkExists[0]['DateAssigned'];
+                                $data[$j]['AssignedTo'] = $params['AssignedTo'];
+                                $data[$j]['Status'] = 'Y';
+                                if (count($reopen_condition) > 0) {
+                                    $checkExists[$k]['Status'] = $reopen_condition['status'];
+                                    $checkExists[$k]['AssignedTo'] = $reopen_condition['assignedTo'];
+                                    $data[$j]['Status'] = $reopen_condition['status'];
+                                    $data[$j]['AssignedTo'] = isset($reopen_condition['track_assignedTo']) ? $reopen_condition['track_assignedTo'] : $reopen_condition['assignedTo'];
+                                }
+                                $this->common_service->insertData('tbl_whcms_complaints_log', $checkExists[$k]);
+                            } elseif (is_numeric(array_search("ROLE_WH_CMS_PICK_COMPLAINT",$params['role_id']))
+                                && ($params['Status'] == 'R' || ($params['Status'] == 'R' && count($checkTrack) > 1
+                                && $checkTrack[1]['status'] == 'R')) && $params['remarks_only'] == 0) {
+                                $checkExists[$k]['Status'] = 'Y';
+                                $checkExists[$k]['AssignedTo'] = $params['AssignedTo'];
+                                $checkExists[$k]['DateAssigned'] = $checkExists[0]['DateAssigned'];
+                                $this->common_service->insertData('tbl_whcms_complaints_log', $checkExists[$k]);
+                                $data[$j]['AssignedTo'] = $params['AssignedTo'];
+                                $data[$j]['Status'] = 'Y';
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        $params['ComplaintId'] = implode(',',$params['ComplaintId']);
+        if($type == 2){
+            $this->common_service->bulkInsert('tbl_whcms_complaint_track', $data);
+            $getComplaintTrackId = $this->complaint_model->checkTrack($params);
+            return $getComplaintTrackId;
+        } else {
+            if(isset($data[0]['Status']) && isset($data[0]['AssignedTo']))
+            {
+                $complaintTrackId = $this->common_service->insertData('tbl_whcms_complaint_track', $data[0]);
+            } else {
+                $complaintTrackId = 0;
+            }
+
+            return $complaintTrackId;
+        }
+    }
+    public function updateComplaintImages($params,$complaintTrackId)
+    {
+        $data = array(
+            'ComplaintTrackId' => $complaintTrackId,
+            'ComplaintId' => $params['ComplaintId'],
+            'ImagePath' => json_encode($params['UploadDocument']),
+            'CreatedBy' => $params['user_id'],
+            'DateCreated' => date('Y-m-d H:i:s')
+        );
+        $id = $this->common_service->insertData('tbl_whcms_complaint_images', $data);
+        return $id;
+    }
+
+    public function updateComplaintDetails($checkTrack,$checkExists,$params)
+    {
+        $response = $update = $reopen_condition = [];
+        $updateValidation = false;
+        if (is_numeric(array_search("ROLE_WH_CMS_APPROVE_DISAPPROVE_COMPLAINT",$params['role_id'])) && $params['Status'] == 'M' && $params['remarks_only'] == 0) { // remarks_only = 0  => not give for remarks
+            // $createTo = $this->log('create_to_log');
+            // if ($createTo == true) {
+            //     $this->common_service->createMplusLog($params, $this->controller, 'only request', "updateComplaint");
+            // }
+            if (count($checkTrack) > 0 && $checkTrack[1]['Status'] == 'R') {  // that track details are check the status for R => Rejected
+                $update = array(
+                    'Status' => 'R',
+                    'ModifiedBy' => $params['user_id'],
+                    'DateModified' => date('Y-m-d H:i:s')
+                );
+            } else if (count($checkTrack) > 0 && $checkTrack[1]['Status'] == 'Y') {   //Automatic RefTo update
+                $updateValidation = $this->updateValidation($params,$checkExists);  // validated from the params
+                if (is_array($updateValidation)) {
+                    $params['AccessToken'] = $updateValidation['AccessToken'];
+                }
+                if (isset($updateValidation['statusCode']) && $updateValidation['statusCode'] == 'SUCCESS' && $updateValidation['response']['status'] == 'DONE') {  // updateValidation are return response are successfully generate refToId
+                    $update = array(
+                        'RefToId' => $updateValidation['response']['generatedTOId'],
+                        'RefToType' => 'A',
+                        'Status' => 'C',
+                        'ComplaintClosed' => 'Y',
+                        'ModifiedBy' => $params['user_id'],
+                        'DateModified' => date('Y-m-d H:i:s')
+                    );
+                    $checkExists[0]['ComplaintClosed'] = 'Y';
+                } elseif(isset($updateValidation['statusCode']) && $updateValidation['statusCode'] == 'SUCCESS' && $updateValidation['response']['status'] == 'WITHDRAW') {
+                    $update = array(
+                        'Status' => 'C',
+                        'ComplaintClosed' => 'Y',
+                        'Remarks' => $updateValidation['response']['remarks'],
+                        'ModifiedBy' => $params['user_id'],
+                        'DateModified' => date('Y-m-d H:i:s')
+                    );
+                    $checkExists[0]['ComplaintClosed'] = 'Y';
+                } elseif(isset($updateValidation['statusCode']) && $updateValidation['statusCode'] == 'SUCCESS' && $updateValidation['response']['status'] == 'INITIATED') {
+                    $update = array(
+                        'Status' => 'C',
+                        'Remarks' => $updateValidation['response']['status'],
+                        'ModifiedBy' => $params['user_id'],
+                        'DateModified' => date('Y-m-d H:i:s')
+                    );
+                } elseif(isset($updateValidation['statusCode']) && $updateValidation['statusCode'] == 'ERROR') {
+                    $update = array(
+                        'Status' => 'C',
+                        // 'ComplaintClosed' => 'Y',
+                        'Remarks' => $updateValidation['message'],
+                        'ModifiedBy' => $params['user_id'],
+                        'DateModified' => date('Y-m-d H:i:s')
+                    );
+                    if(($checkExists[0]['ComplaintSubCatId'] == 4 || $checkExists[0]['ComplaintSubCatId'] == 5) &&  strtolower($updateValidation['message']) == "stock is insufficient") {
+                        $update['ComplaintClosed'] = 'Y';
+                    }
+                } else {
+                    $update = array(
+                        'Status' => 'C',
+                        'ModifiedBy' => $params['user_id'],
+                        'DateModified' => date('Y-m-d H:i:s')
+                    );
+                }
+            }
+        } elseif (is_numeric(array_search("ROLE_WH_CMS_PICK_COMPLAINT",$params['role_id'])) 
+                 && ($params['Status'] == 'R' || ($params['Status'] == 'R' && count($checkTrack) > 1 && $checkTrack[1]['status'] == 'R')) && $params['remarks_only'] == 0) {
+            $update = array(
+                'Status' => 'Y',
+                'AssignedTo' => $params['AssignedTo'],
+                'DateAssigned' => date('Y-m-d H:i:s'),
+                'ModifiedBy' => $params['user_id'],
+                'DateModified' => date('Y-m-d H:i:s')
+            );
+        } else {
+            foreach($checkExists as $i => $updateComplaints)
+            {
+                if($params['remarks_only'] == 1) {
+                    $params['Status'] = $updateComplaints['Status'];
+                }
+                $update[$i] = array(
+                    'DateAssigned' => $params['Status'] == 'O' ? $updateComplaints['DateAssigned'] : date('Y-m-d H:i:s'),
+                    'ModifiedBy' => $params['user_id'],
+                    'DateModified' => date('Y-m-d H:i:s')
+                );
+                $update[$i]['ComplaintId'] = $updateComplaints['ComplaintId'];
+                $reopen_condition = $this->reopenCondition($params,$updateComplaints);
+                $response['reopen_condition'] = $reopen_condition;
+                if (count($reopen_condition) == 0) {
+                    $update[$i]['Status'] = $params['Status'] == 'O' ? 'Y' : ($params['Status'] == 'U' ? $updateComplaints['Status'] : $params['Status']);
+                    $update[$i]['AssignedTo'] = $params['Status'] == 'O' ? $updateComplaints['AssignedTo']: $params['AssignedTo'];
+                } elseif (count($reopen_condition) > 0) {
+                    $update[$i]['Status'] = $reopen_condition['status'];
+                    $update[$i]['AssignedTo'] = $reopen_condition['assignedTo'];
+                }
+                if ($params['Status'] == 'B' || $params['Status'] == 'S' || $params['Status'] == 'Q' || $params['Status'] == 'C') {
+                    unset($update['AssignedTo'],$update['DateAssigned']);
+                    if ($params['Status'] == 'Q') {
+                        $update[$i]['Status'] = 'Q';
+                        $update[$i]['ComplaintClosed'] = 'N';
+                        $checkExists[$i]['Status'] = 'Q';
+                        $checkExists[$i]['ComplaintClosed'] = 'N';
+                    }
+                    if ($params['Status'] == 'S' || $params['Status'] == 'Q' || $params['Status'] == 'B') {
+                        $update[$i]['ValidatedBy'] = $params['user_id'];
+                        $update[$i]['DateValidated'] = date('Y-m-d H:i:s');
+                        $checkExists[$i]['ValidatedBy'] = $params['user_id'];
+                        $checkExists[$i]['DateValidated'] = date('Y-m-d H:i:s');
+                    }
+                }
+                $checkExists[$i]['Status'] = ($params['remarks_only'] == 1 || $params['Status'] == 'U') ? $updateComplaints['Status'] : $params['Status'];
+                $checkExists[$i]['AssignedTo'] = $params['remarks_only'] != 1 && $params['Status'] == 'Y' ? $params['AssignedTo'] : $updateComplaints['AssignedTo'];
+                $checkExists[$i]['DateAssigned'] = $params['remarks_only'] != 1 && $params['Status'] == 'Y' ? date('Y-m-d H:i:s') : $updateComplaints['DateAssigned'];
+            }
+            $this->common_service->updateBatchMultiple('tbl_whcms_complaints', $update, 'ComplaintId');
+            $this->common_service->bulkInsert('tbl_whcms_complaints_log',$checkExists);
+            unset($update);
+            $update = [];
+        }
+        if(count($update) > 0 && $params['remarks_only'] == 0) {
+            $update_complaints = array('ComplaintId' => $params['ComplaintId']);
+            $this->common_service->updateData('tbl_whcms_complaints', $update, $update_complaints);
+            $checkExists[0]['Status'] = $params['remarks_only'] == 1 ? $checkExists[0]['Status'] : $params['Status'];
+            $checkExists[0]['AssignedTo'] = $params['remarks_only'] != 1 && $params['Status'] == 'Y' ? $params['AssignedTo'] : $checkExists[0]['AssignedTo'];
+            $checkExists[0]['DateAssigned'] = $params['remarks_only'] != 1 && $params['Status'] == 'Y' ? date('Y-m-d H:i:s') : $checkExists[0]['DateAssigned'];
+            $this->common_service->insertData('tbl_whcms_complaints_log', $checkExists[0]);
+        }
+
+        $response['request'] = $params;
+        $response['complaint_detail'] = $checkExists;
+        $response['update_validation'] = $updateValidation;
+        $response['reopen_condition'] = $reopen_condition;
+        return $response;
+    }
+
+    public function updateComplaintData($updateValidation,$params)
+    {
+        if (isset($updateValidation['statusCode']) && $updateValidation['statusCode'] == 'SUCCESS'
+            && ($updateValidation['response']['status'] == 'WITHDRAW' || $updateValidation['response']['status'] == 'INITIATED')) {
+                $error = array(
+                    'ComplaintId' => $params['ComplaintId'],
+                    'AssignedTo' => '',
+                    'Status' => 'C',
+                    'CreatedBy' => $params['user_id'],
+                    'DateCreated' => date('Y-m-d H:i:s')
+                );                                          
+                $complaintTrackIds = $this->common_service->insertData('tbl_whcms_complaint_track', $error);
+                $error1 = array(
+                    'ComplaintTrackId' => $complaintTrackIds,
+                    'ComplaintId' => $params['ComplaintId'],
+                    'Remarks' => $updateValidation['response']['remarks'],
+                    'RemarkRead' => 'Y',
+                    'CreatedBy' => $params['user_id'],
+                    'DateCreated' => date('Y-m-d H:i:s')
+                );
+                if($updateValidation['response']['status'] == 'INITIATED') {
+                    $error1['Remarks'] = $updateValidation['response']['status'];
+                }
+                $this->common_service->insertData('tbl_whcms_complaint_remarks', $error1);
+                if($updateValidation['response']['status'] == 'WITHDRAW') {
+                    $this->jsonarr['success'] = false;
+                    $this->jsonarr['response'] = $updateValidation['response']['remarks'];
+                } else {
+                    $this->jsonarr["success"] = true;
+                    $this->jsonarr["response"] = "Complaint updated successfully";
+                }
+            } elseif (isset($updateValidation['statusCode']) && $updateValidation['statusCode'] == 'ERROR') {
+                $error = array(
+                    'ComplaintId' => $params['ComplaintId'],
+                    'AssignedTo' => '',
+                    'Status' => 'C',
+                    'CreatedBy' => $params['user_id'],
+                    'DateCreated' => date('Y-m-d H:i:s')
+                );                                            
+                $complaintTrackIds = $this->common_service->insertData('tbl_whcms_complaint_track', $error);
+                $error1 = array(
+                    'ComplaintTrackId' => $complaintTrackIds,
+                    'ComplaintId' => $params['ComplaintId'],
+                    'Remarks' => $updateValidation['message'],
+                    'RemarkRead' => 'Y',
+                    'CreatedBy' => $params['user_id'],
+                    'DateCreated' => date('Y-m-d H:i:s')
+                );
+                $this->common_service->insertData('tbl_whcms_complaint_remarks', $error1);
+                $this->jsonarr["success"] = true;
+                $this->jsonarr["response"] = "Complaint updated successfully";
+            } else {
+                $this->jsonarr["success"] = true;
+                $this->jsonarr["response"] = "Complaint updated successfully";
+            }
+        return $this->jsonarr;
+    }
+
+    public function manualRefTo($params,$checkExists)
+    {
+        // Manual RefTo Updated
+        if (isset($params['ManualRefTo']) && $params['ManualRefTo'] != "") {
+            $params['ManualRefTo'] = trim($params['ManualRefTo']);
+            if(is_numeric($params['ManualRefTo'])){
+                $update = array(
+                    'RefToId' => trim($params['ManualRefTo']),
+                    'RefToType' => 'M',
+                    'Remarks' => (isset($checkExists[0]['TransferType']) && $checkExists[0]['TransferType'] == "SALEORDER") ? ErrorMessages::error('SaleOrderTO') : ( (isset($checkExists[0]['TransferType']) && $checkExists[0]['TransferType'] == "WEBORDER") ? ErrorMessages::error('WebOrderTO') : ErrorMessages::error('InterStateTO')),
+                    'Status' => 'C',
+                    'ModifiedBy' => $params['user_id'],
+                    'DateModified' => date('Y-m-d H:i:s')
+                );
+                $update_manualRefTo = array('ComplaintId' => $params['ComplaintId']);
+                $this->common_service->updateData('tbl_whcms_complaints', $update, $update_manualRefTo);
+                $track_data = array(
+                    'ComplaintId' => $params['ComplaintId'],
+                    'Status' => 'C',
+                    'AssignedTo' => '',
+                    'CreatedBy' => $params['user_id'],
+                    'DateCreated' => date('Y-m-d H:i:s')
+                );
+                $insertTrack = $this->common_service->insertData('tbl_whcms_complaint_track', $track_data);
+                $get_msg = (isset($checkExists[0]['TransferType']) && $checkExists[0]['TransferType'] == "SALEORDER") ? ErrorMessages::error('SaleOrderTO') : ( (isset($checkExists[0]['TransferType']) && $checkExists[0]['TransferType'] == "WEBORDER") ? ErrorMessages::error('WebOrderTO') : ErrorMessages::error('InterStateTO'));
+                $remarks_data = array(
+                    'ComplaintTrackId' => $insertTrack,
+                    'ComplaintId' => $params['ComplaintId'],
+                    'Remarks' => $get_msg." (Manual Ref TO: ".$params['ManualRefTo'].")",
+                    'RemarkRead' => 'Y',
+                    'CreatedBy' => $params['user_id'],
+                    'DateCreated' => date('Y-m-d H:i:s')
+                );
+                $Remarks = $this->common_service->insertData('tbl_whcms_complaint_remarks', $remarks_data);
+
+                if (isset($params['Remarks']) && $params['Remarks'] != '') {
+                $insertTrackId = $this->common_service->insertData('tbl_whcms_complaint_track', $track_data);
+                $remarks_data['ComplaintTrackId'] = $insertTrackId;
+                $remarks_data['Remarks'] = $params['Remarks'];
+                $insertRemarks = $this->common_service->insertData('tbl_whcms_complaint_remarks', $remarks_data);
+                }
+                $this->jsonarr['success'] = true;
+                $this->jsonarr["response"] = "Complaint updated successfully";
+            } else {
+                $this->jsonarr['success'] = false;
+                $this->jsonarr['response'] = "Please enter the correct  Manual TO";
+            }
+        } else {
+            $this->jsonarr['success'] = false;
+            $this->jsonarr["response"] = "ManualRefTo should not be empty";
+        }
+        return $this->jsonarr;  
+    }
+
+    public function reopenCondition($params,$checkExists)
+    {    
+        $getSetting = $this->settings_model->getSettings();
+        $res = [];
+        $type = explode(',',(string)$getSetting[0]['ComplaintCategoryId']);
+        $check = in_array($checkExists['ComplaintSubCatId'],$type);
+        if(is_numeric(array_search("ROLE_WH_CMS_APPROVE_DISAPPROVE_COMPLAINT",$params['role_id'])) && $params['Status'] == 'O' 
+           && $checkExists['Status'] == 'Q') {
+            if ($getSetting[0]['AllowStoreSupervisor'] == 'Y') {
+                if($check){
+                    $res['status'] = 'B';
+                    $res['assignedTo'] = $checkExists['ValidatedBy'];
+                } else {
+                    $res['status'] = 'N';
+                    $res['assignedTo'] = '';
+                }
+            } elseif ($getSetting[0]['AllowStoreSupervisor'] == 'N') {
+                $res['status'] = 'N';
+                $res['assignedTo'] = $checkExists['CreatedBy'];
+            }
+        } elseif (is_numeric(array_search("ROLE_WH_CMS_APPROVE_DISAPPROVE_COMPLAINT",$params['role_id'])) && $params['Status'] == 'O' 
+            && $checkExists['Status'] == 'R' && $getSetting[0]['AllowStoreSupervisor'] == 'Y'){
+                if($check){
+                    $res['status'] = 'B';
+                    $res['assignedTo'] = $checkExists['AssignedTo'];
+                    $res['track_assignedTo'] = $checkExists['ValidatedBy'];
+                }
+        } elseif(is_numeric(array_search("ROLE_WH_CMS_APPROVE_DISAPPROVE_COMPLAINT",$params['role_id'])) && $params['Status'] == 'R' 
+        && $checkExists['Status'] == 'P') {
+            if($check){
+                $res['status'] = 'B';
+                $res['assignedTo'] = $checkExists['ValidatedBy'];
+            }
+        } elseif(is_numeric(array_search("ROLE_WH_CMS_APPROVE_DISAPPROVE_COMPLAINT",$params['role_id'])) && $params['Status'] == 'R' 
+        && $checkExists['Status'] == 'M') {
+            if($check){
+                $res['status'] = 'B';
+                $res['assignedTo'] = $checkExists['ValidatedBy'];
+            }
+        }
+        return $res;
+    }
+
+    public function updateValidation($params,$complaintDetail)
+    {
+        // that track details are check the status for Y => Assigned
+//        $getProductList = $this->complaint_model->getProductList($params['ComplaintId']); // get list for this complaintId
+        if ($complaintDetail[0]['ComplaintSubCatId'] == 4 || $complaintDetail[0]['ComplaintSubCatId'] == 5){ // check ComplaintSubCatId => Excess Quantity && Excess Product
+            $getProductCount = $complaintDetail[0]['ReceivedQuantity'] - $complaintDetail[0]['ShippedQuantity'];
+        } else{
+            $getProductCount = $complaintDetail[0]['ShippedQuantity'] - $complaintDetail[0]['ReceivedQuantity'];
+        }
+        $data = [];
+        if ($complaintDetail[0]['ComplaintSubCatId'] == 3 && $params['Status'] == 'M' ){ // check ComplaintSubCatId => Short Quantity and approved by complaintId
+            $complaintType = ComplaintCategory::getCategoryIds($complaintDetail[0]['ComplaintSubCatId']);
+            $data = array(
+                'fromStore' => $complaintDetail[0]['ToStoreId'],
+                'toStore' => $complaintDetail[0]['FromStoreId'],
+                'productQuantity' => (object)array($complaintDetail[0]['ProductId'] => $getProductCount),
+                'referenceTOId' => (int)$complaintDetail[0]['ToId'],
+                'referenceComplaintId' => $params['ComplaintId'],
+                'complaintType' => $complaintType,
+                'userId' => $params['user_id']
+            );
+            $url = getenv('create_to'); // get medplus url for create ToId
+            $createTo = $this->common_service->mplusCurl($url,$data,'create-RefToId','',3,$params);
+            if(!$createTo) {
+                $getToken = $this->common_service->getMplusToken();
+                $getToken = base64_encode(base64_encode($getToken));
+                $params['AccessToken'] = $getToken;
+                $createTo = $this->common_service->mplusCurl($url,$data,'create-RefToId','',3,$params);
+            }
+            $createTo['AccessToken'] = $params['AccessToken'];
+            return $createTo;
+        } elseif(($complaintDetail[0]['ComplaintSubCatId'] == 4 || $complaintDetail[0]['ComplaintSubCatId'] == 5) && $params['Status'] == 'M') {
+            $complaintType = ComplaintCategory::getCategoryIds($complaintDetail[0]['ComplaintSubCatId']);
+            $data = array(
+                'fromStore' => $complaintDetail[0]['FromStoreId'],
+                'toStore' => $complaintDetail[0]['ToStoreId'],
+                'productQuantity' => (object)array($complaintDetail[0]['ProductId'] => $getProductCount),
+                'referenceTOId' => (int)$complaintDetail[0]['ToId'],
+                'referenceComplaintId' => $params['ComplaintId'],
+                'complaintType' => $complaintType,
+                'userId' => $params['user_id']
+            );
+            $url = getenv('create_to'); // get medplus url for create ToId
+            $createTo = $this->common_service->mplusCurl($url,$data,'create-RefToId','',3,$params);
+            if(!$createTo) {
+                $getToken = $this->common_service->getMplusToken();
+                $getToken = base64_encode(base64_encode($getToken));
+                $params['AccessToken'] = $getToken;
+                $createTo = $this->common_service->mplusCurl($url,$data,'create-RefToId','',3,$params);
+            }
+            $createTo['AccessToken'] = $params['AccessToken'];
+            return $createTo;
+        } elseif ($complaintDetail[0]['ComplaintSubCatId'] == 6 && $params['Status'] == 'M'){ // only for Product Damaged and approved by complaintId
+
+            $inventory_url = getenv('return_inventory_api');
+            $inventory_url = str_replace('%STOREID%',$complaintDetail[0]['ToStoreId'],$inventory_url);
+            $inventory = $this->common_service->mplusCurl($inventory_url,'','get_inventory','',1,$params);
+            if(!$inventory) {
+                $getToken = $this->common_service->getMplusToken();
+                $getToken = base64_encode(base64_encode($getToken));
+                $params['AccessToken'] = $getToken;
+                $inventory = $this->common_service->mplusCurl($inventory_url,'','get_inventory','',1,$params);
+            }
+            $complaintType = ComplaintCategory::getCategoryIds($complaintDetail[0]['ComplaintSubCatId']);
+            $data = array(
+                'fromStore' => $complaintDetail[0]['ToStoreId'],
+                'toStore' => (isset($inventory['statusCode']) && $inventory['statusCode'] == "SUCCESS" && $inventory['response'] != "" ) ? $inventory['response'] : $complaintDetail[0]['FromStoreId'],
+                'productQuantity' => (object)array($complaintDetail[0]['ProductId'] => $complaintDetail[0]['ReceivedQuantity']),
+                'referenceTOId' => (int)$complaintDetail[0]['ToId'],
+                'referenceComplaintId' => $params['ComplaintId'],
+                'complaintType' => $complaintType,
+                'userId' => $params['user_id']
+            );
+            $url = getenv('create_to');
+            $createTo = $this->common_service->mplusCurl($url,$data,'create-RefToId','',3,$params);
+            if(!$createTo) {
+                $getToken = $this->common_service->getMplusToken();
+                $getToken = base64_encode(base64_encode($getToken));
+                $params['AccessToken'] = $getToken;
+                $createTo = $this->common_service->mplusCurl($url,$data,'create-RefToId','',3,$params);
+            }
+            $createTo['AccessToken'] = $params['AccessToken'];
+            return $createTo;
+        }
+        return false;
+    }
+    public function log($log)
+    {
+        if ($log == 'medplus_log'){
+            return getenv('meditimes_log');
+        } elseif ($log == 'mplus_log') {
+            return getenv('medplus_log');
+        } elseif ($log == 'create_to_log') {
+            return getenv('create_to_log');
+        }
+    }
+
+    public function validation($params)
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Platform should not be empty";
+        } elseif (count($params['role_id']) < 0) {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Role id should not be empty";
+        } elseif ($params['user_id'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "User id should not be empty";
+        } elseif ($params['ToId'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Toid should not be empty";
+        } else {
+            // $config = $this->log('mplus_log');
+            $wrong_to_validation= getenv('wrong_to_validation');
+            // if ($config == true) {
+            //     //Create the log for request
+            //     $this->common_service->createMplusLog($params, $this->controller, 'only request', "validation");
+            // }
+            $params['ToStoreId'] = implode(',', $params['ToStoreId']);
+            $url = getenv('to_api');
+            $url = str_replace('%TOID%', $params['ToId'], $url);
+            $url = str_replace('%FROMSTORE%', '', $url);
+            $url = str_replace('%TOSTORE%', $params['ToStoreId'], $url);
+            $date = strtotime(date('Y-m-d h:i:s'));
+            $config = $this->log('medplus_log');
+
+            //Get the ToId response from curl
+            $branch = $this->common_service->mplusCurl($url, '', 'ToId response', '', 1, $params);
+            if (!$branch) {
+                $getToken = $this->common_service->getMplusToken();
+                $getToken = base64_encode(base64_encode($getToken));
+                $params['AccessToken'] = $getToken;
+                $branch = $this->common_service->mplusCurl($url, '', 'ToId response', '', 1, $params);
+            }
+            if ($branch['statusCode'] == 'SUCCESS' && $branch['response'] != null && $branch['response']['transferType'] != "CMS_TO") {
+                $params['storeId'] = array($branch['response']['fromStore']);
+                $path = getenv('upload_path');
+                $file_name= 'StoreDetails_'.date('Y-m-d').'.json';
+                if (file_exists($path.$file_name)) {
+                    $content = file_get_contents($path.$file_name);
+                    $file_content = json_decode($content,true);
+                    if($file_content) {
+                        $storeDetails['stores'] = $file_content;
+                    } else {
+                        $storeDetails = $this->getStoreDetails();
+                    }
+                } else {
+                    $storeDetails = $this->getStoreDetails();
+                }
+                $search = array_search($branch['response']['fromStore'],array_column($storeDetails['stores'],'storeId'));                 
+                // $storeDetails = $this->getStores($params,2);
+                if ($storeDetails['stores'][$search]['categoryId'] == 3){
+                    $this->jsonarr = $this->checkValidation($params,$branch); 
+                } else {
+                    $this->jsonarr["success"] = false;
+                    $msg = ErrorMessages::error('non-inventory');
+                    $str_replace = str_replace('%STOREID%',$branch['response']['fromStore'],$msg);
+                    $this->jsonarr["response"] = $str_replace;
+                }
+                //Check the same batch and productId is exists more than one time if exists then removed
+            } elseif ($branch['statusCode'] == 'SUCCESS' && $branch['response'] != null && $branch['response']['transferType'] == "CMS_TO") {
+                $this->jsonarr["success"] = false;
+                $this->jsonarr["response"] = ErrorMessages::error('refToValid');
+            } elseif ($branch['statusCode'] == "ERROR") {
+                $this->jsonarr["success"] = false;
+                $this->jsonarr["response"] = $branch['message'];
+            } elseif ($branch['statusCode'] == "WARNING" && $params['complaint_type'] == 2 && $wrong_to_validation == 'true') {
+                $this->jsonarr = $this->wrongTo($branch,$params,1);
+            } elseif ($branch['statusCode'] == "WARNING" && $params['complaint_type'] == 1) {
+                $this->jsonarr["success"] = false;
+                $this->jsonarr["response"] = ErrorMessages::error('invalidTo');
+            } else {
+                $this->jsonarr["success"] = false;
+                $this->jsonarr["response"] = ErrorMessages::error('ToNotExist');
+            }
+            // $config = $this->log('mplus_log');
+            // if ($config == true) {
+            //     //Create the log for response
+            //     $this->common_service->createMplusLog($params, $this->controller, $this->jsonarr, "validation");
+            // }
+            $this->jsonarr['AccessToken'] = $params['AccessToken'];
+        }
+        return $this->jsonarr;
+    }
+
+    public function getStoreDetails()
+    {
+        $tenantIds = json_decode(file_get_contents("php://input"), true);
+        $terrirtories['tenantId'] = $tenantIds['tenantId'];
+        $path = getenv('upload_path');
+        if (!file_exists($path)) {
+            mkdir($path, 0777, true);
+        }
+        $file_name= 'StoreDetails_'.date('Y-m-d').'.json';
+        if (file_exists($path.$file_name)) {
+            $content = file_get_contents($path.$file_name);
+            $check_content = json_decode($content,true);
+            if(!$check_content) {
+                $terrirtories['storeId'] = ["IN"];
+                $storeDetails = $this->getStores($terrirtories, 2);
+                if(count($storeDetails['stores']) > 0) {
+                    $data = json_encode($storeDetails['stores']);
+                    file_put_contents($path.$file_name,$data);
+                }
+            } else {
+                $storeDetails['stores'] = $check_content;
+            }
+        } else {
+            $terrirtories['storeId'] = ["IN"];
+            $storeDetails = $this->getStores($terrirtories, 2);
+            if(count($storeDetails['stores']) > 0) {
+                $data = json_encode($storeDetails['stores']);
+                file_put_contents($path.$file_name,$data);
+            }
+        } 
+        return $storeDetails;
+    }
+
+    public function toDetails($params) 
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Platform should not be empty";
+        } elseif (count($params['role_id']) < 0) {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Role id should not be empty";
+        } elseif ($params['user_id'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "User id should not be empty";
+        } elseif ($params['ToId'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "TO id Should not be empty";
+        } elseif ($params['WarehouseId'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Warehouse id Should not be empty";
+        } else {
+            // $config = $this->log('mplus_log');
+            // if ($config == true){
+            //     //Create the log for request
+            //     $this->common_service->createMplusLog($params,$this->controller,'only request',"toDetails");
+            // }
+            $url = getenv('to_anchor_link');
+            $checkExists = $this->complaint_model->checkExists($params,1); // To get Complaint Details
+            $toApiUrl = getenv('to_api');
+            $toApiUrl = str_replace('%TOID%', $params['ToId'], $toApiUrl);
+            $toApiUrl = str_replace('%FROMSTORE%', '', $toApiUrl);
+            $toApiUrl = str_replace('%TOSTORE%', $checkExists[0]['ToStoreId'], $toApiUrl);
+            $toDetails = $this->common_service->mplusCurl($toApiUrl, '', 'ToId response','',1,$params);
+            if(!$toDetails) {
+                $getToken = $this->common_service->getMplusToken();
+                $getToken = base64_encode(base64_encode($getToken));
+                $params['AccessToken'] = $getToken;
+                $toDetails = $this->common_service->mplusCurl($toApiUrl, '', 'ToId response','',1,$params);
+            }
+            $url = str_replace('%TOID%', $params['ToId'], $url);
+            $url = str_replace('%WAREHOUSEID%', $toDetails['response']['fromStore'], $url);
+            $this->jsonarr['success'] = true;
+            $this->jsonarr['response'] = $url;
+            // $config = $this->log('mplus_log');
+            // if ($config == true){
+            //     //Create the log for Response
+            //     $this->common_service->createMplusLog($params,$this->controller,$this->jsonarr,"toDetails");
+            // }
+        }
+        $this->jsonarr['AccessToken'] = $params['AccessToken'];
+        return $this->jsonarr;
+    }
+
+    public function productDuplicate($mplusproducts) 
+    {
+        $product = [];
+        if(count($mplusproducts) != 0) {
+            $productDetails = $mplusproducts;
+            for ($c = 0; $c < count($productDetails); $c++) {
+                if (count($product) >= 1) {
+                    $search = array_search($productDetails[$c]['productName'], array_column($product, 'brandName'));
+                    $search1 = array_search($productDetails[$c]['productId'], array_column($product, 'productId'));
+
+                    if (!is_numeric($search) && !is_numeric($search1)) {
+                        $data['productId'] = $productDetails[$c]['productId'];
+                        $data['brandName'] = $productDetails[$c]['productName'];
+                        $data['manufacturer'] = $productDetails[$c]['manufacturer'];
+                        $data['route'] = isset($productDetails[$c]['route']) ? $productDetails[$c]['route'] : '';
+                        $data['schedule'] = isset($productDetails[$c]['schedule']) ? $productDetails[$c]['schedule'] : '';
+                        $data['composition'] = isset($productDetails[$c]['composition']) ? $productDetails[$c]['composition'] : '';
+                        $data['status'] = isset($productDetails[$c]['status']) ? $productDetails[$c]['status'] : 1;
+                        $data['version'] = isset($productDetails[$c]['version']) ? $productDetails[$c]['version'] : '';
+                        array_push($product, $data);
+                    }
+                } else {
+                    $product[0]['productId'] = $productDetails[$c]['productId'];
+                    $product[0]['brandName'] = $productDetails[$c]['productName'];
+                    $product[0]['manufacturer'] = $productDetails[$c]['manufacturer'];
+                    $product[0]['route'] = isset($productDetails[$c]['route']) ? $productDetails[$c]['route'] : '';
+                    $product[0]['schedule'] = isset($productDetails[$c]['schedule']) ? $productDetails[$c]['schedule'] : '';
+                    $product[0]['composition'] = isset($productDetails[$c]['composition']) ? $productDetails[$c]['composition'] : '';
+                    $product[0]['status'] = isset($productDetails[$c]['status']) ? $productDetails[$c]['status'] : 1;
+                    $product[0]['version'] = isset($productDetails[$c]['version']) ? $productDetails[$c]['version'] : '';
+                }
+            }
+            return $product;
+        } else {
+            return $product;
+        }
+    }
+
+    public function batchDuplicate($mplusBatches) 
+    {
+        $batch = [];
+        if(count($mplusBatches) != 0) {
+            for ($c = 0; $c < count($mplusBatches); $c++) {
+                if (count($batch) >= 1) {
+                    $search = array_search($mplusBatches[$c]['batch'], array_column($batch, 'batch'));
+
+                    if (!is_numeric($search)) {
+                        $data['packSize'] = $mplusBatches[$c]['packSize'];
+                        $data['productId'] = $mplusBatches[$c]['productId'];
+                        $data['batch'] = $mplusBatches[$c]['batch'];
+                        $data['dateExpiry'] = $mplusBatches[$c]['dateExpiry'];
+                        $data['mrp'] = $mplusBatches[$c]['mrp'];
+                        $data['tax'] = $mplusBatches[$c]['tax'];
+                        $data['batchId'] = $mplusBatches[$c]['batchId'];
+                        $data['saleUnit'] = $mplusBatches[$c]['saleUnit'];
+                        $data['barcode'] = $mplusBatches[$c]['barcode'];
+                        array_push($batch, $data);
+                    }
+                } else {
+                    $batch[0]['packSize'] = $mplusBatches[$c]['packSize'];
+                    $batch[0]['productId'] = $mplusBatches[$c]['productId'];
+                    $batch[0]['batch'] = $mplusBatches[$c]['batch'];
+                    $batch[0]['dateExpiry'] = $mplusBatches[$c]['dateExpiry'];
+                    $batch[0]['mrp'] = $mplusBatches[$c]['mrp'];
+                    $batch[0]['tax'] = $mplusBatches[$c]['tax'];
+                    $batch[0]['batchId'] = $mplusBatches[$c]['batchId'];
+                    $batch[0]['saleUnit'] = $mplusBatches[$c]['saleUnit'];
+                    $batch[0]['barcode'] = $mplusBatches[$c]['barcode'];
+                }
+            }
+            return $batch;
+        } else {
+            return $batch;
+        }
+    }
+
+    public function getStores($params,$type)
+    {
+        $cn = "";
+        $st = [];
+        $ct = [];
+        $sto = [];
+        $s = $c = $z = 0;
+        foreach ($params['storeId'] as $key => $value) {
+            if (strlen($value) == 2 && ($value == 'IN' || $value == 'CH' || $value == 'AE')) {
+                $cn = $value;
+            } elseif (strlen($value) == 2) {
+                $st[$s] = $value;
+                $s++;
+            } elseif (strlen($value) == 3) {
+                $ct[$c] = $value;
+                $c++;
+            } elseif (strlen($value) > 3) {
+                $sto[$z] = $value;
+                $z++;
+            }
+        }
+        $url = getenv("territory");
+        $host = getenv("host");
+        if(count($sto) > 0) {
+            $data = array(
+                'storeIds' => $sto
+            );
+        } else {
+            $data = array('countrySubname' => $cn,
+                'stateCodeList' => $st,
+                'cityCodeList' => $ct,
+                'status' => "A",
+                'storeIds' => $sto,
+                'tenantIds' => array(1,2),
+                'requiredFields' => ["storeId","name","categoryId"]
+            );
+        }
+        //Get the store Details
+        $response = $this->common_service->mplusCurl($url, $data, 'us', $host,3,$params);
+        if(!$response) {
+            $getToken = $this->common_service->getMplusToken();
+            $getToken = base64_encode(base64_encode($getToken));
+            $params['AccessToken'] = $getToken;
+            $response = $this->common_service->mplusCurl($url, $data, 'us', $host,3,$params);
+        }
+        $params['stores'] = [];
+        if($type == 1) {
+            foreach($response as $key => $store) {
+                array_push($params['stores'],$store['storeId']);
+            }
+        } else {
+            foreach($response as $key => $store) {
+                $params['stores'][$key]['storeId'] = $store['storeId'];
+                $params['stores'][$key]['name'] = $store['name'];
+                $params['stores'][$key]['categoryId'] = $store['categoryId'];
+            }
+        }
+        return $params;
+    }
+
+    public function getRemarks($params) 
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Platform should not be empty";
+        } elseif (count($params['role_id']) < 0) {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Role id should not be empty";
+        } elseif ($params['user_id'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "User id should not be empty";
+        } 
+        $getRemarks = array();
+        if(is_array($params['storeId'])) {
+            $implode = implode("','", $params['storeId']);
+            $params['storeId'] = "'".$implode."'";
+            if(is_numeric(array_search("ROLE_WH_CMS_APPROVE_DISAPPROVE_COMPLAINT",$params['role_id']))
+                || (!is_numeric(array_search("ROLE_WH_CMS_PICK_COMPLAINT",$params['role_id'])) &&
+                    !is_numeric(array_search("ROLE_SO_POS_SALE_PERSON",$params['role_id'])))) {
+                $getRemarks = $this->complaint_model->getRemarksDetails($params,1);
+            } elseif(is_numeric(array_search("ROLE_WH_CMS_PICK_COMPLAINT",$params['role_id']))) {
+                $getRemarks = $this->complaint_model->getRemarksDetails($params,2);
+            }
+        }
+        echo 'data: ' . json_encode($getRemarks) . "\n\n";exit;
+    }
+
+    public function updateRemarks($params) 
+    {
+        //updating remarks read to Y for notification
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Platform should not be empty";
+        } elseif (count($params['role_id']) < 0) {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Role id should not be empty";
+        } elseif ($params['user_id'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "User id should not be empty";
+        } elseif ($params['RemarkId'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "TO id Should not be empty";
+        } else {
+            $data = array(
+                'RemarkRead' => 'Y'
+            );
+            $update_remarks = array('RemarkId' => $params['RemarkId']);
+            $this->common_service->updateData('tbl_whcms_complaint_remarks',$data,$update_remarks);
+        }
+        $this->jsonarr['success'] = true;
+        $this->jsonarr['response'] = 'RemarkRead Updated';
+        $this->jsonarr['AccessToken'] = $params['AccessToken'];
+        return $this->jsonarr;
+    }
+
+    public function productDetail($params)
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Platform should not be empty";
+        } elseif (count($params['role_id']) < 0) {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Role id should not be empty";
+        } elseif ($params['user_id'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "User id should not be empty";
+        } elseif ($params['ProductId'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "product id should not be empty";
+        } else {
+            $url = getenv("product_detail");
+            $url = str_replace('%PRODUCTID%',$params['ProductId'],$url);
+
+            //get the product Details from curl
+            $mplusproductsDetails = $this->common_service->mplusCurl($url,'','product_detail','',1,$params);
+            if(!$mplusproductsDetails) {
+                $getToken = $this->common_service->getMplusToken();
+                $getToken = base64_encode(base64_encode($getToken));
+                $params['AccessToken'] = $getToken;
+                $mplusproductsDetails = $this->common_service->mplusCurl($url,'','product_detail','',1,$params);
+            }
+            $mplusproductBatches = $this->batchDuplicate($mplusproductsDetails);
+            if ($mplusproductsDetails) {
+                $this->jsonarr["success"] = true;
+                $this->jsonarr["response"] = $mplusproductBatches;
+            } else {
+                $this->jsonarr["success"] = false;
+                $this->jsonarr["response"] = "No Batch Found";
+            }
+        }
+        $this->jsonarr['AccessToken'] = $params['AccessToken'];
+        
+        return $this->jsonarr;
+    }
+
+
+    //Get the complaint Details
+    public function complaintDetails($params)
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "platform should not be empty";
+        } elseif ($params['user_id'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "user id should not be empty";
+        } elseif (count($params['role_id']) < 0) {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Search tag should not be empty";
+        } elseif ($params['ComplaintId'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Search tag should not be empty";
+        } else {
+            $data = $temp = [];
+            $new = 0;
+            $complaintDetail = $this->complaint_model->complaintDetail($params); // Get the complaint Details for that complaintId
+            for ($a = 0; $a < count($complaintDetail); $a++) {
+                $dataAvailable = false;
+                for ($b = 0; $b < count($data); $b++) {
+                    for ($z = 0; $z < count($data[$b]['TrackDetails']); $z++) {
+                        if ($complaintDetail[$a]['ComplaintTrackId'] == $data[$b]['TrackDetails'][$z]['TrackId']) {
+                            $dataAvailable = true;
+                        }
+                    }
+                }
+                if (!$dataAvailable) {
+                    $c = count($data);
+                    if (count($data) == 0) {
+                        $data[$c]['ComplaintId'] = $complaintDetail[$a]['ComplaintId'];
+                        $data[$c]['ProductName'] = $complaintDetail[$a]['ProductName'];
+                        $data[$c]['ProductId'] = $complaintDetail[$a]['ProductId'];
+                        $data[$c]['Batch'] = $complaintDetail[$a]['Batch'];
+                        $data[$c]['ComplaintCatId'] = $complaintDetail[$a]['ComplaintCatId'];
+                        $data[$c]['ComplaintSubCatId'] = $complaintDetail[$a]['ComplaintSubCatId'];
+                        $data[$c]['ReceivedQuantity'] = $complaintDetail[$a]['ReceivedQuantity'];
+                        $data[$c]['ShippedQuantity'] = $complaintDetail[$a]['ShippedQuantity'];
+                        $data[$c]['RefToId'] = $complaintDetail[$a]['RefToId'];
+                        $data[$c]['Remarks'] = $complaintDetail[$a]['ComplaintRemarks'];
+                        $data[$c]['Status'] = $complaintDetail[$a]['status'];
+                        $data[$c]['SupervisorStatus'] = '';
+                        $data[$c]['ComplaintClosedDate'] = $complaintDetail[$a]['ComplaintClosedDate'];
+                        $data[$c]['DateCreated'] = $complaintDetail[$a]['ComplaintDatecreated'];
+                        $data[$c]['AssignedTo'] = $complaintDetail[$a]['complaintAssigned'];
+                        $data[$c]['FromStoreId'] = $complaintDetail[$a]['FromStoreId'];
+                        $data[$c]['FromStoreName'] = $complaintDetail[$a]['FromStoreName'];
+                        $data[$c]['ToStoreId'] = $complaintDetail[$a]['ToStoreId'];
+                        $data[$c]['ToStoreName'] = $complaintDetail[$a]['ToStoreName'];
+                        $data[$c]['ValidatedBy'] = $complaintDetail[$a]['ValidatedBy'];
+                        $data[$c]['DateValidated'] = $complaintDetail[$a]['DateValidated'];
+                        $data[$c]['TransferType'] = $complaintDetail[$a]['TransferType'];
+                        $data[$c]['RefToType'] = $complaintDetail[$a]['RefToType'];
+                        $data[$c]['TrackDetails'][0]['TrackId'] = $complaintDetail[$a]['ComplaintTrackId'];
+                        $data[$c]['TrackDetails'][0]['RemarksDetails'][0]['Status'] = $complaintDetail[$a]['Status'];
+                        $data[$c]['TrackDetails'][0]['RemarksDetails'][0]['AssignedTo'] = $complaintDetail[$a]['AssignedTo'] != '' ? $complaintDetail[$a]['AssignedTo'] : $complaintDetail[$a]['CreatedBy'];
+                        $data[$c]['TrackDetails'][0]['RemarksDetails'][0]['Reason'] = $complaintDetail[$a]['Reason'];
+                        $data[$c]['TrackDetails'][0]['RemarksDetails'][0]['Remarks'] = $complaintDetail[$a]['Remarks'];
+                        $data[$c]['TrackDetails'][0]['RemarksDetails'][0]['ImagePath'] = isset($complaintDetail[$a]['ImagePath']) ? $complaintDetail[$a]['ImagePath'] : "";
+                        $data[$c]['TrackDetails'][0]['RemarksDetails'][0]['DateCreated'] = $complaintDetail[$a]['DateCreated'];
+                    } elseif (count($data) >= 1) {
+                        $temp[$new]['TrackId'] = $complaintDetail[$a]['ComplaintTrackId'];
+                        $temp[$new]['RemarksDetails'][0]['Status'] = $complaintDetail[$a]['Status'];
+                        $temp[$new]['RemarksDetails'][0]['AssignedTo'] = $complaintDetail[$a]['AssignedTo'] != '' ? $complaintDetail[$a]['AssignedTo'] : $complaintDetail[$a]['CreatedBy'];
+                        $temp[$new]['RemarksDetails'][0]['Reason'] = $complaintDetail[$a]['Reason'];
+                        $temp[$new]['RemarksDetails'][0]['Remarks'] = $complaintDetail[$a]['Remarks'];
+                        $temp[$new]['RemarksDetails'][0]['ImagePath'] = isset($complaintDetail[$a]['ImagePath']) ? $complaintDetail[$a]['ImagePath'] : "";
+                        $temp[$new]['RemarksDetails'][0]['DateCreated'] = $complaintDetail[$a]['DateCreated'];
+                        array_push($data[$c -1]['TrackDetails'],$temp[0]);
+                    }
+                } else {
+                    for ($x = 0; $x < count($data); $x++) {
+                        if ($complaintDetail[$a]['ComplaintId'] == $data[$x]['ComplaintId']) {
+                            for ($y = 0; $y < count($data[$x]['TrackDetails']); $y++) {
+                                $count = count($data[$x]['TrackDetails'][$y]['RemarksDetails']);
+                                if ($complaintDetail[$a]['ComplaintTrackId'] == $data[$x]['TrackDetails'][$x]['TrackId']) {
+                                    $data[$x]['TrackDetails'][$y]['RemarksDetails'][$count]['Status'] = $complaintDetail[$a]['Status'];
+                                    $data[$x]['TrackDetails'][$y]['RemarksDetails'][$count]['AssignedTo'] = $complaintDetail[$a]['AssignedTo'] != '' ? $complaintDetail[$a]['AssignedTo'] : $complaintDetail[$a]['CreatedBy'];
+                                    $data[$x]['TrackDetails'][$y]['RemarksDetails'][$count]['Reason'] = $complaintDetail[$a]['Reason'];
+                                    $data[$x]['TrackDetails'][$y]['RemarksDetails'][$count]['Remarks'] = $complaintDetail[$a]['Remarks'];
+                                    $data[$x]['TrackDetails'][$y]['RemarksDetails'][$count]['ImagePath'] = isset($complaintDetail[$a]['ImagePath']) ? $complaintDetail[$a]['ImagePath'] :"";
+                                    $data[$x]['TrackDetails'][$y]['RemarksDetails'][$count]['DateCreated'] = $complaintDetail[$a]['DateCreated'];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        $track_count = count($data[0]['TrackDetails']);
+        $track = $track_count - 2;
+        $data[0]['SupervisorStatus'] = isset($data[0]['TrackDetails'][$track_count-2]['RemarksDetails'][0]['Status']) ? $data[0]['TrackDetails'][$track_count-2]['RemarksDetails'][0]['Status'] : '';
+        
+        $this->jsonarr["success"] = true;
+        $this->jsonarr["response"] = $data;
+        $this->jsonarr['AccessToken'] = $params['AccessToken'];
+
+        return $this->jsonarr;
+    }
+
+    //Get the overall product List
+    public function productList($params)
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "platform should not be empty";
+        } elseif ($params['user_id'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "user id should not be empty";
+        } elseif ($params['searchtag'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Search tag should not be empty";
+        } else {
+            $productsList = [];
+            $noofrecords = getenv('no_of_records');
+            if (isset($params['ComplaintCatId']) && $params['ComplaintCatId'] == '5') {
+                $params['searchtag'] = str_replace(' ','%20',$params['searchtag']);
+                $url = getenv('drugs_master');
+                $url = str_replace('%NAME%', $params['searchtag'], $url);
+                $url = str_replace('%LIMITFROM%', '0', $url);
+                $url = str_replace('%NOOFRECORDS%', $noofrecords, $url);
+                //get the product list from curl
+                $productsList = $this->common_service->mplusCurl($url,'','product_list','',1,$params);
+                    if(!$productsList) {
+                        $getToken = $this->common_service->getMplusToken();
+                        $getToken = base64_encode(base64_encode($getToken));
+                        $params['AccessToken'] = $getToken;
+                        $productsList = $this->common_service->mplusCurl($url,'','product_list','',1,$params);
+                    }
+            } elseif (isset($params['ComplaintCatId']) && $params['ComplaintCatId'] != '5' 
+                     && isset($params['ToId']) && $params['ToId'] != '' 
+                     && isset($params['ToStoreId']) && $params['ToStoreId'] != '') {
+                $url = getenv('to_anchor_link');
+                $toApiUrl = getenv('to_api');
+                $toApiUrl = str_replace('%TOID%', $params['ToId'], $toApiUrl);
+                $toApiUrl = str_replace('%FROMSTORE%', '', $toApiUrl);
+                $toApiUrl = str_replace('%TOSTORE%', $params['ToStoreId'][0], $toApiUrl);
+                $toDetails = $this->common_service->mplusCurl($toApiUrl, '', 'ToId response','',1,$params);
+                if(!$toDetails) {
+                    $getToken = $this->common_service->getMplusToken();
+                    $getToken = base64_encode(base64_encode($getToken));
+                    $params['AccessToken'] = $getToken;
+                    $toDetails = $this->common_service->mplusCurl($toApiUrl, '', 'ToId response','',1,$params);
+                }
+                if ($toDetails['statusCode']== 'SUCCESS' && $toDetails['message'] == "SUCCESS") {
+                    $productsList = $toDetails['response']['transferOrderDetails'];
+                }
+            }
+            $mplusproducts = $this->productDuplicate($productsList);
+            if ($mplusproducts) {
+                $this->jsonarr["success"] = true;
+                $this->jsonarr["response"] = $mplusproducts;
+            } else {
+                $this->jsonarr["success"] = true;
+                $this->jsonarr["response"] = [];
+            }
+        }
+        $this->jsonarr['AccessToken'] = $params['AccessToken'];
+       
+        return $this->jsonarr;
+    }
+}

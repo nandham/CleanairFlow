@@ -1,0 +1,32 @@
+<?php
+
+namespace app\Modules\Dashboard\Controllers;
+
+use CodeIgniter\Controller;
+use App\Modules\Dashboard\Services\ComplaintsService;
+use App\Modules\Common\Services\CommonService;
+
+class Complaints extends Controller 
+{
+    protected $jsonarr;
+    protected $common_service;
+    protected $complaints_service;
+
+    public function __construct() {
+      $this->complaints_service = new ComplaintsService;
+      $this->common_service = new CommonService;
+    }
+
+    public function complaintCount()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->complaints_service->complaintCount($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+    public function complaintGraph()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->complaints_service->complaintGraph($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+}

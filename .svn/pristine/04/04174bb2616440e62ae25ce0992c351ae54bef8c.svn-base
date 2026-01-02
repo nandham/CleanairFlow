@@ -1,0 +1,100 @@
+<?php
+
+namespace App\Modules\Dashboard\Models;
+
+use CodeIgniter\Model;
+
+class ComplaintsModel extends Model {
+    public function __construct()
+    {
+        $this->db = \Config\Database::connect();
+    }
+
+    public function complaintsList($condition,$dates) 
+    {
+        $data = $this->db->query("SELECT 
+                                  COUNT(ComplaintId) AS total_complaints,
+                                  COUNT(CASE WHEN DateCreated BETWEEN CURRENT_DATE() AND '{$dates['currentDay']}' THEN ComplaintId END) AS today_total_complaints,
+                                  COUNT(CASE WHEN DateCreated BETWEEN '{$dates['day_3']}' AND '{$dates['currentDay']}' THEN ComplaintId END) AS 3days_total_complaints,
+                                  COUNT(CASE WHEN DateCreated BETWEEN '{$dates['day_15']}' AND '{$dates['currentDay']}' THEN ComplaintId END) AS 15days_total_complaints,
+                                  COUNT(CASE WHEN Status IN ('Y','P','O') AND DateCreated BETWEEN CURRENT_DATE() AND '{$dates['currentDay']}' THEN ComplaintId END) AS today_inprogress_complaints,
+                                  COUNT(CASE WHEN Status IN ('Y','P','O') AND DateCreated BETWEEN '{$dates['day_3']}' AND '{$dates['currentDay']}' THEN ComplaintId END) AS 3days_inprogress_complaints,
+                                  COUNT(CASE WHEN Status IN ('Y','P','O') AND DateCreated BETWEEN '{$dates['day_15']}' AND '{$dates['currentDay']}' THEN ComplaintId END) AS 15days_inprogress_complaints,
+                                  COUNT(CASE WHEN Status IN ('N') AND DateCreated BETWEEN CURRENT_DATE() AND '{$dates['currentDay']}' THEN ComplaintId END) AS today_unassigned_complaints,
+                                  COUNT(CASE WHEN Status IN ('N') AND DateCreated BETWEEN '{$dates['day_3']}' AND '{$dates['currentDay']}' THEN ComplaintId END) AS 3days_unassigned_complaints,
+                                  COUNT(CASE WHEN Status IN ('N') AND DateCreated BETWEEN '{$dates['day_15']}' AND '{$dates['currentDay']}' THEN ComplaintId END) AS 15days_unassigned_complaints,
+                                  COUNT(CASE WHEN Status IN ('C','M','R') AND DateCreated BETWEEN CURRENT_DATE() AND '{$dates['currentDay']}' THEN ComplaintId END) AS today_resolved_complaints,
+                                  COUNT(CASE WHEN Status IN ('C','M','R') AND DateCreated BETWEEN '{$dates['day_3']}' AND '{$dates['currentDay']}' THEN ComplaintId END) AS 3days_resolved_complaints,
+                                  COUNT(CASE WHEN Status IN ('C','M','R') AND DateCreated BETWEEN '{$dates['day_15']}' AND '{$dates['currentDay']}' THEN ComplaintId END) AS 15days_resolved_complaints,
+                                 COUNT(CASE WHEN status IN ('C','M','R') THEN ComplaintId END) AS resolved_complaints,
+                                 ROUND(COUNT(CASE WHEN status IN ('C','M','R') THEN ComplaintId END)/COUNT(ComplaintId) * 100, 2) AS resolved_complaints_percentage,
+                                 COUNT(CASE WHEN status IN ('Y','P','O') THEN ComplaintId END) AS assigned_complaints,
+                                 COUNT(CASE WHEN status IN ('Y','P','O') AND DateCreated BETWEEN CURRENT_DATE() AND '{$dates['currentDay']}' THEN ComplaintId END) AS currentdate_assigned_complaints,
+                                 ROUND(COUNT(CASE WHEN status IN ('Y','P','O') THEN ComplaintId END)/COUNT(ComplaintId) * 100, 2) AS assigned_complaints_percentage,
+                                 COUNT(CASE WHEN status IN  ('N') THEN ComplaintId END) AS unassigned_complaints,
+                                 ROUND(COUNT(CASE WHEN status IN ('N') THEN ComplaintId END)/COUNT(ComplaintId) * 100, 2) AS unassigned_complaints_percentage,
+                                 COUNT(CASE WHEN status IN  ('N','Y') AND DateCreated < '{$dates['overDueDate']}' THEN ComplaintId END) AS overdue_complaints,
+                                 COUNT(CASE WHEN Status IN ('N','B') AND DateCreated < '{$dates['overdue_validation']}' THEN ComplaintId END) as overdue_for_validation,
+                                 COUNT(CASE WHEN Status IN ('B') AND DateCreated < '{$dates['overdue_validation']}' THEN ComplaintId END) as validation_for_explode,
+                                 COUNT(CASE WHEN ComplaintSubCatId = 3 THEN ComplaintId END) as short_quantity,
+                                 ROUND(COUNT(CASE WHEN ComplaintSubCatId = 3 THEN ComplaintId END)/COUNT(ComplaintId) * 100, 2) AS short_quantity_percentage,
+                                 COUNT(CASE WHEN ComplaintSubCatId = 4 THEN ComplaintId END) as excess_quantity,
+                                 ROUND(COUNT(CASE WHEN ComplaintSubCatId = 4 THEN ComplaintId END)/COUNT(ComplaintId) * 100, 2) AS excess_quantity_percentage,
+                                 COUNT(CASE WHEN ComplaintSubCatId = 5 THEN ComplaintId END) as excess_product,
+                                 ROUND(COUNT(CASE WHEN ComplaintSubCatId = 5 THEN ComplaintId END)/COUNT(ComplaintId) * 100, 2) AS excess_product_percentage,
+                                 COUNT(CASE WHEN ComplaintSubCatId = 6 THEN ComplaintId END) as product_damaged,
+                                 ROUND(COUNT(CASE WHEN ComplaintSubCatId = 6 THEN ComplaintId END)/COUNT(ComplaintId) * 100, 2) AS product_damaged_percentage,
+                                 COUNT(CASE WHEN ComplaintSubCatId = 7 THEN ComplaintId END) as wrong_to_received,
+                                 ROUND(COUNT(CASE WHEN ComplaintSubCatId = 7 THEN ComplaintId END)/COUNT(ComplaintId) * 100, 2) AS wrong_to_received_percentage,
+                                 COUNT(CASE WHEN ComplaintSubCatId = 3 AND Status = 'B' AND DateCreated < '{$dates['overdue_validation']}' THEN ComplaintId END) as exclude_short_quantity,
+                                 ROUND(COUNT(CASE WHEN ComplaintSubCatId = 3 AND Status = 'B' AND DateCreated < '{$dates['overdue_validation']}' THEN ComplaintId END)/COUNT(ComplaintId) * 100, 2) AS exclude_short_percentage,
+                                 COUNT(CASE WHEN ComplaintSubCatId = 4 AND Status = 'B' AND DateCreated < '{$dates['overdue_validation']}' THEN ComplaintId END) as exclude_excess_quantity,
+                                 ROUND(COUNT(CASE WHEN ComplaintSubCatId = 4 AND Status = 'B' AND DateCreated < '{$dates['overdue_validation']}' THEN ComplaintId END)/COUNT(ComplaintId) * 100, 2) AS exclude_excess_percentage,
+                                 COUNT(CASE WHEN ComplaintSubCatId = 5 AND Status = 'B' AND DateCreated < '{$dates['overdue_validation']}' THEN ComplaintId END) as exclude_excess_product,
+                                 ROUND(COUNT(CASE WHEN ComplaintSubCatId = 5 AND Status = 'B' AND DateCreated < '{$dates['overdue_validation']}' THEN ComplaintId END)/COUNT(ComplaintId) * 100, 2) AS product_excess_percentage,
+                                 COUNT(CASE WHEN ComplaintSubCatId = 6 AND Status = 'B' AND DateCreated < '{$dates['overdue_validation']}' THEN ComplaintId END) as exclude_product_damaged,
+                                 ROUND(COUNT(CASE WHEN ComplaintSubCatId = 6 AND Status = 'B' AND DateCreated < '{$dates['overdue_validation']}' THEN ComplaintId END)/COUNT(ComplaintId) * 100, 2) AS exclude_product_damaged_percentage,
+                                 COUNT(CASE WHEN ComplaintSubCatId = 7 AND Status = 'B' AND DateCreated < '{$dates['overdue_validation']}' THEN ComplaintId END) as exclude_wrong_to_received,
+                                 ROUND(COUNT(CASE WHEN ComplaintSubCatId = 7 AND Status = 'B' AND DateCreated < '{$dates['overdue_validation']}' THEN ComplaintId END)/COUNT(ComplaintId) * 100, 2) AS exclude_wrong_to_received_percentage
+                                 FROM tbl_whcms_complaints
+                                $condition AND DateCreated BETWEEN '{$dates['statisticsLastDay']}' AND '{$dates['currentDay']}'")->getResultArray();
+        $this->db->close();
+        return $data;
+    }
+
+    public function beforeFifteenDays($condition,$dates) 
+    {
+        $list = $this->db->query("SELECT
+                                  COUNT(ComplaintId) AS before_15days_total_complaints,
+                                  COUNT(CASE WHEN Status IN ('Y','P','O') THEN ComplaintId END) AS before_15days_inprogress_complaints,
+                                  COUNT(CASE WHEN Status IN ('N') THEN ComplaintId END) AS before_15days_unassigned_complaints,
+                                  COUNT(CASE WHEN Status IN ('C','M','R') THEN ComplaintId END) AS before_15days_resolved_complaints
+                                  FROM tbl_whcms_complaints $condition AND DateCreated BETWEEN '{$dates['lastDay']}' AND '{$dates['day_15']}'")->getResultArray();
+        $this->db->close();
+        return $list;
+    }
+
+    public function getComplaintsCount($searchCondition,$dates)
+    {
+        $result=$this->db->query("SELECT LEFT(monthname(DateCreated),3) AS monthname,YEAR(DateCreated) AS yearname,
+                                  COUNT(ComplaintId) AS total,
+                                  COUNT(CASE WHEN Status IN ('C','M','R') THEN ComplaintId END) AS resolved,
+                                  COUNT(CASE WHEN Status = 'N' THEN ComplaintId END) AS unassigned,
+                                  COUNT(CASE WHEN Status IN ('Y','P','O') THEN ComplaintId END) AS assigned
+                                  FROM tbl_whcms_complaints $searchCondition
+                                  AND DateCreated BETWEEN '{$dates['lastDay']}' AND '{$dates['currentDay']}'
+                                  GROUP BY monthname,yearname")->getResultArray();
+        $this->db->close();
+        return $result;
+    }
+
+    public function getSettings()
+    {
+        $query = $this->db->query("SELECT Id,AllowStoreSupervisor,ComplaintCategoryId 
+                                   FROM tbl_whcms_settings")->getResultArray();
+        $this->db->close();
+        return $query;
+    }
+
+}
+

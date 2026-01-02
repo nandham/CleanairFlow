@@ -1,0 +1,8 @@
+CRITICAL - 2025-06-02 12:17:13 --> Undefined array key 0
+in APPPATH/Modules/Complaint/Services/ComplaintService.php on line 900.
+ 1 APPPATH/Modules/Complaint/Services/ComplaintService.php(900): CodeIgniter\Debug\Exceptions->errorHandler()
+ 2 APPPATH/Modules/Complaint/Controllers/Complaint.php(64): app\Modules\Complaint\Services\ComplaintService->updateComplaint()
+ 3 SYSTEMPATH/CodeIgniter.php(903): app\Modules\Complaint\Controllers\Complaint->updateComplaint()
+ 4 SYSTEMPATH/CodeIgniter.php(457): CodeIgniter\CodeIgniter->runController()
+ 5 SYSTEMPATH/CodeIgniter.php(340): CodeIgniter\CodeIgniter->handleRequest()
+ 6 FCPATH/index.php(80): CodeIgniter\CodeIgniter->run()

@@ -1,0 +1,19 @@
+use whcms;
+begin;
+
+INSERT INTO `whcms`.`tbl_whcms_settings` (`AllowStoreSupervisor`, `CreatedBy`, `CreatedDate`, `ModifiedBy`) 
+VALUES ('0', 'TM10027', '2023-02-27 12:37:40', '');
+
+INSERT INTO `tbl_whcms_complaint_statuses` (`StatusId`, `StatusName`, `Description`, `Status`, `CreatedBy`, `ModifiedBy`, `DateCreated`, `DateModified`, `SysTime`) 
+VALUES (NULL, 'B', 'Store Supervisor Picked', 'A', 'TM10027', NULL, '2023-02-27 12:38:52', NULL, CURRENT_TIMESTAMP), 
+(NULL, 'S', 'Store Supervisor Accepted', 'A', 'TM10027', NULL, '2023-02-27 12:38:52', NULL, CURRENT_TIMESTAMP);
+
+INSERT INTO `tbl_whcms_complaint_statuses` (`StatusId`, `StatusName`, `Description`, `Status`, `CreatedBy`, `ModifiedBy`, `DateCreated`, `DateModified`, `SysTime`) 
+VALUES (NULL, 'Q', 'Store Supervisor Rejected', 'A', 'TM10027', NULL, '2023-02-27 12:43:41', NULL, CURRENT_TIMESTAMP);
+
+INSERT INTO `tbl_whcms_reason_master` (`ReasonId`, `ReasonName`, `CreatedBy`, `CreatedDate`, `ModifiedBy`, `ModifiedDate`) 
+VALUES (NULL, 'Have a Valid Proof', 'TM10027', '2023-03-03 10:55:27', NULL, NULL), 
+(NULL, 'Request WH team to check and validate', 'TM10027', '2023-03-03 10:55:27', NULL, NULL);
+
+COMMIT;
+

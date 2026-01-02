@@ -1,0 +1,28 @@
+<?php
+namespace App\Modules\Complaint\Models;
+
+use CodeIgniter\Model;
+
+class SettingsModel extends Model
+{
+    public function __construct()
+    {
+       $this->db= \Config\Database::connect();
+    }
+
+    public function getSettings()
+    {
+        $query = $this->db->query("SELECT Id,AllowStoreSupervisor,ComplaintCategoryId 
+                                   FROM tbl_whcms_settings")->getResultArray();
+        $this->db->close();
+        return $query;
+    }
+
+    public function getReasonList()
+    {
+        $query = $this->db->query("SELECT ReasonId, ReasonName FROM tbl_whcms_reason_master")->getResultArray();
+        $this->db->close();
+        return $query;
+    }
+    
+}

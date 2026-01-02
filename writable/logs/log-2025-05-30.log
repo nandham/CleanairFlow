@@ -1,0 +1,8 @@
+CRITICAL - 2025-05-30 16:25:30 --> Undefined variable $ComplaintId
+in APPPATH/Modules/Complaint/Services/ComplaintService.php on line 878.
+ 1 APPPATH/Modules/Complaint/Services/ComplaintService.php(878): CodeIgniter\Debug\Exceptions->errorHandler()
+ 2 APPPATH/Modules/Complaint/Controllers/Complaint.php(64): app\Modules\Complaint\Services\ComplaintService->updateComplaint()
+ 3 SYSTEMPATH/CodeIgniter.php(903): app\Modules\Complaint\Controllers\Complaint->updateComplaint()
+ 4 SYSTEMPATH/CodeIgniter.php(457): CodeIgniter\CodeIgniter->runController()
+ 5 SYSTEMPATH/CodeIgniter.php(340): CodeIgniter\CodeIgniter->handleRequest()
+ 6 FCPATH/index.php(80): CodeIgniter\CodeIgniter->run()

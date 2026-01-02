@@ -1,0 +1,27 @@
+<?php
+namespace app\Modules\Complaint\Controllers;
+
+use CodeIgniter\Controller;
+use App\Modules\Common\Services\CommonService;
+use App\Modules\Complaint\Services\StatusService;
+
+class Status extends Controller
+{
+   protected $jsonarr;
+   protected $common_service;
+   protected $status_service;
+
+   public function __construct()
+   {
+      $this->common_service = new CommonService();
+      $this->status_service = new StatusService();
+   }
+
+    public function statusesList()
+    {
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->status_service->statusesList($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+}

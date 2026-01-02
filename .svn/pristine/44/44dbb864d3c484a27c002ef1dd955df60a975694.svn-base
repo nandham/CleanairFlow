@@ -1,0 +1,53 @@
+<?php
+
+namespace app\Modules\Complaint\Services;
+
+use App\Modules\Complaint\Models\CategoryModel;
+use App\Modules\Common\Services\CommonService;
+
+class CategoryService
+{
+    protected $jsonarr;
+    protected $common_service;
+    protected $category_model;
+
+    public function __construct()
+    {
+        $this->category_model = new CategoryModel();
+        $this->common_service = new CommonService();
+    }
+
+    public function categoryList($params)
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "platform should not be empty";
+        } else {
+            //Create the log for request
+            // $this->common_service->createMplusLog($params,$this->controller,'only request',"categoryList");
+
+            //Get categoryList
+            $list = $this->category_model->categoryList($params);
+            $object = array();
+            foreach($list as $key => $value) {
+                $object[$value['CatId']] = $value['CatName'];
+            }
+            if ($list) {
+                $this->jsonarr["success"] = true;
+                $this->jsonarr["response"] = $list;
+                if(isset($params['type']) && $params['type'] == "parent_category") {
+                    $this->jsonarr["KeyValue"] = (object)$object;
+                }    
+            } else {
+                $this->jsonarr["success"] = true;
+                $this->jsonarr["response"] = [];
+            }
+            $this->jsonarr['AccessToken'] = $params['AccessToken'];
+        }
+        //Create the log for response
+        // $this->common_service->createMplusLog($params,$this->controller,$this->jsonarr,"categoryList");
+
+        return $this->jsonarr;
+    }
+
+}

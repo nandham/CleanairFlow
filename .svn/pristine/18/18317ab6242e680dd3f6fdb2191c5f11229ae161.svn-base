@@ -1,0 +1,72 @@
+<?php
+namespace App\Modules\Complaint\Models;
+
+use CodeIgniter\Model;
+
+class CronModel extends Model
+{
+    public function __construct()
+    {
+       $this->db= \Config\Database::connect();
+    }
+
+    public function generateRefTOId($currentdate,$generatedate)
+    {
+        $getList = $this->db->query("SELECT ComplaintId,ToId,ProductId,ProductName,Batch,
+                                     Status,ShippedQuantity,ReceivedQuantity,ComplaintCatId,
+                                     ComplaintSubCatId,FromStoreId,FromStoreName,ToStoreId,ToStoreName,
+                                     RefToId,CreatedBy,ModifiedBy,DateCreated,DateModified,
+                                     IFNULL(AssignedTo,'') as AssignedTo,DateAssigned,ComplaintClosed
+                                     FROM tbl_whcms_complaints WHERE DateModified BETWEEN '$generatedate' AND '$currentdate' AND RefToId IS NULL  
+                                     AND TransferType NOT IN ('SALEORDER','WEBORDER','INTERSTATE_TO') 
+                                     AND (Status = 'C' OR (Status = 'P' AND Remarks = 'INITIATED'))
+                                     AND ComplaintClosed = 'N' 
+                                     AND ComplaintSubCatId != 7")->getResultArray();
+        $this->db->close();
+        return $getList;
+    }
+    public function getComplaintDetail($complaintId)
+    {
+        $getComplaintDetail = $this->db->query("SELECT ComplaintId,ToId,ProductId,ProductName,Batch,
+                                                Status,ShippedQuantity,ReceivedQuantity,ComplaintCatId,
+                                                ComplaintSubCatId,FromStoreId,FromStoreName,ToStoreId,ToStoreName,
+                                                RefToId,CreatedBy,ModifiedBy,DateCreated,DateModified,
+                                                IFNULL(AssignedTo,'') as AssignedTo,DateAssigned,ComplaintClosed
+                                                FROM tbl_whcms_complaints WHERE ComplaintId = {$complaintId} AND RefToId IS NULL
+                                                AND TransferType NOT IN ('SALEORDER','WEBORDER','INTERSTATE_TO')")->getRowArray();
+        $this->db->close();
+        return $getComplaintDetail;
+    }
+
+    public function getComplaintsData($from_date,$to_date)
+    {
+        $query = $this->db->query("SELECT ComplaintId, ToId, RefToId, RefToType FROM tbl_whcms_complaints 
+                                    WHERE RefToId IS NOT NULL AND RefToType = 'M' 
+                                    AND ComplaintId > 0 
+                                    AND DateCreated BETWEEN '{$from_date}' AND  '{$to_date}'")->getResultArray();
+        $this->db->close();
+        return $query;
+    }
+
+    public function getManualToData($type,$id)
+    {
+        $condition = '';
+        if($type == '1') {
+            $condition = "WHERE RefToId IS NOT NULL AND RefToType = 'M' 
+                          AND RefToId NOT REGEXP '^[^ ][0-9]*$'
+                          AND ComplaintId > 0 
+                          ORDER BY DateModified DESC ";
+        } elseif($type == '2'){
+            $condition = "WHERE ComplaintId = {$id} ";
+        }
+        if($condition != '') {
+            $query = $this->db->query(" SELECT ComplaintId,RefToId  FROM tbl_whcms_complaints 
+                                        $condition")->getResultArray();
+            $this->db->close();
+            return $query;
+        } else {
+            $data = [];
+            return $data;
+        }
+    }
+}

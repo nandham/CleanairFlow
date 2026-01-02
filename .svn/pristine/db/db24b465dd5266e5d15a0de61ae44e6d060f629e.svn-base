@@ -1,0 +1,92 @@
+<?php
+
+namespace app\Modules\Complaint\Services;
+
+use App\Modules\Complaint\Models\SettingsModel;
+use App\Modules\Common\Services\CommonService;
+
+class SettingsService
+{
+    protected $jsonarr;
+    protected $common_service;
+    protected $settings_model;
+
+    public function __construct()
+    {
+        $this->settings_model = new SettingsModel();
+        $this->common_service = new CommonService();
+    }
+
+    // Get settings list
+    public function settingsList($params) 
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "platform should not be empty";
+        } else {
+            $reason = $this->settings_model->getReasonList();
+            if (count($reason) == 0 ){
+                $data[0]['ReasonName'] = 'Have a Valid Proof';
+                $data[0]['CreatedBy'] = 'TM10027';
+                $data[0]['CreatedDate'] = date('Y-m-d h:i:s');
+                $data[1]['ReasonName'] = 'Request WH team to check and validate';
+                $data[1]['CreatedBy'] = 'TM10027';
+                $data[1]['CreatedDate'] = date('Y-m-d h:i:s');
+                $this->common_service->bulkInsert('tbl_whcms_reason_master',$data);
+            }
+            
+            //Create the log for request
+            // CurlFunction::createMplusLog($params,$this->controller,'only Request',"settingsList");
+            $getSettings = $this->settings_model->getSettings();
+            $getSettings[0]['ComplaintCategoryId'] = !is_null($getSettings[0]['ComplaintCategoryId']) ? explode(',',$getSettings[0]['ComplaintCategoryId']) : [];
+            $this->jsonarr["success"] = true;
+            $this->jsonarr["response"] = $getSettings;
+        }
+        //Create the log for response
+        // CurlFunction::createMplusLog($params,$this->controller,$this->jsonarr,"settingsList");
+        $this->jsonarr['AccessToken'] = $params['AccessToken'];
+
+        return $this->jsonarr;
+    }
+
+    // Update Settings
+    public function settingsUpdate($params) 
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "platform should not be empty";
+        } elseif ($params['ComplaintCategoryId'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "ComplaintCategoryId should not be empty";
+        } else {
+            //Create the log for request
+            // CurlFunction::createMplusLog($params,$this->controller,'only Request',"settingsList");
+            $update = array(
+                'ComplaintCategoryId' => ($params['AllowStoreSupervisor'] == 'Y') ? implode(",",$params['ComplaintCategoryId']) : null ,
+                'AllowStoreSupervisor' => $params['AllowStoreSupervisor'],
+                'ModifiedBy' => $params['user_id'],
+                'modifiedDate' => date('Y-m-d H:i:s')
+            );            
+            $update_condition = array('Id' => $params['Id']);
+            $this->common_service->updateData('tbl_whcms_settings', $update, $update_condition);
+            $Id = $this->settings_model->getSettings();
+            $dataLog = array(
+                "Id" => $Id[0]['Id'],
+                "AllowStoreSupervisor" => $params['AllowStoreSupervisor'],
+                "ComplaintCategoryId" => ($params['AllowStoreSupervisor'] == 'Y') ? implode(",",$params['ComplaintCategoryId']) : null,
+                "CreatedBy" => $params['user_id'],
+                "CreatedDate" => date('Y-m-d H:i:s'),
+                "ModifiedBy" => $params['user_id'],
+                "ModifiedDate" => date('Y-m-d H:i:s')
+            );
+            $insertLogId = $this->common_service->insertData('tbl_whcms_settings_log', $dataLog);
+            $this->jsonarr["success"] = true;
+            $this->jsonarr["response"] = "Settings details updated successfully";
+        }
+        //Create the log for response
+        // CurlFunction::createMplusLog($params,$this->controller,$this->jsonarr,"settingsList");
+        $this->jsonarr['AccessToken'] = $params['AccessToken'];
+
+        return $this->jsonarr;
+    }
+}

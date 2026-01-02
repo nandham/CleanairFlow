@@ -1,0 +1,165 @@
+#--------------------------------------------------------------------
+# ENVIRONMENT
+#--------------------------------------------------------------------
+
+CI_ENVIRONMENT = development
+
+#--------------------------------------------------------------------
+# CAS details
+# medplus cas host port and relative path
+#--------------------------------------------------------------------
+
+medplus_login_host_name=hibiscus.medplusindia.com
+medplus_login_port_number=3565
+authentication_uri=cas
+
+#--------------------------------------------------------------------
+#CAS login url
+#--------------------------------------------------------------------
+app_url=https://hibiscus.medplusindia.com:3589/whcms/public/index.php/auth/index
+
+#--------------------------------------------------------------------
+#rediret url after cas login
+#--------------------------------------------------------------------
+client_url=https://hibiscus.medplusindia.com:3589/#/login/
+
+#--------------------------------------------------------------------
+#TO details api
+#--------------------------------------------------------------------
+to_api=http://192.168.0.73:31000/transfers-new/api/get-transfer-order.mims?toId=%TOID%&fromStore=%FROMSTORE%&toStore=%TOSTORE%&includeInterTO=true
+
+#--------------------------------------------------------------------
+#Create reference TO api
+#--------------------------------------------------------------------
+create_to=http://192.168.0.73:31000/transfers-new/api/create-transfer-order.mims
+
+#--------------------------------------------------------------------
+#TO details Anchor link
+#--------------------------------------------------------------------
+to_anchor_link=http://192.168.1.87:8095/transfers-new/#/transfer-order-detail/%TOID%/%WAREHOUSEID%
+
+#--------------------------------------------------------------------
+#Product master api
+#--------------------------------------------------------------------
+drugs_master=http://192.168.0.73:31000/masters/whcms/products-by-name.ims?productName=%NAME%&limitFrom=%LIMITFROM%&noOfRecords=%NOOFRECORDS%
+
+#--------------------------------------------------------------------
+#Product details api
+#--------------------------------------------------------------------
+product_detail=http://192.168.0.73:31000/transfers/getProductBatchDetails.pos?productId=%PRODUCTID%
+
+#--------------------------------------------------------------------
+#User details api
+#--------------------------------------------------------------------
+user_details=http://192.168.0.73:31000/ums/tp-user/get-user-detail.ums?userId=%USERID%&tenantId=%TENANTID%&moduleName=%MODULENAME%&rolesRequiredModules=%REQUIREDMODULES%
+
+#--------------------------------------------------------------------
+#User role and rights api
+#--------------------------------------------------------------------
+user_role_details=http://192.168.0.73:31000/ums/tp-user/get-user-detail-by-role-teritery.ums?tenantId=%TENANTID%
+
+#--------------------------------------------------------------------
+#Host and Port for getting store list
+#--------------------------------------------------------------------
+host=192.168.1.77:8081
+
+#--------------------------------------------------------------------
+#Store list api
+#--------------------------------------------------------------------
+territory=http://192.168.0.73:31000/accounts/rest/accountService/getStores.aims
+
+#--------------------------------------------------------------------
+#Store regions api
+#--------------------------------------------------------------------
+territory_master=http://192.168.0.73:31000/accounts/rest/accountService/get-all-regions.aims
+
+
+#--------------------------------------------------------------------
+#Over due days
+#--------------------------------------------------------------------
+overdue_date=5
+
+#--------------------------------------------------------------------
+#Date Replenished time
+#--------------------------------------------------------------------
+dateReplenished_time=24
+
+#--------------------------------------------------------------------
+#Records display per page
+#--------------------------------------------------------------------
+no_of_records=10
+
+#--------------------------------------------------------------------
+#image server variables
+#--------------------------------------------------------------------
+logicalName=static1
+
+cronTiming=864000
+
+#--------------------------------------------------------------------
+#DB details
+#--------------------------------------------------------------------
+db_hostname=192.168.1.47
+db_username=varma
+db_password=varma321
+db_name=whcms
+
+#--------------------------------------------------------------------
+#token generate config details
+#--------------------------------------------------------------------
+grant_url=http://192.168.0.73:31000/oauth-server/oauth/token
+userId=cms_client
+password=MedPlu$CM$L
+
+statisticsDataDays=90
+defaultComplaintDays=90
+
+#--------------------------------------------------------------------
+#remarks
+#--------------------------------------------------------------------
+remarks=3
+
+#--------------------------------------------------------------------
+#Log folder path
+#--------------------------------------------------------------------
+logpath=/var/log/whcms
+
+#--------------------------------------------------------------------
+#validation overdue days
+#--------------------------------------------------------------------
+validation_overdue_days=2
+
+#--------------------------------------------------------------------
+#upload image size limit
+#--------------------------------------------------------------------
+imageSize=5
+
+#--------------------------------------------------------------------
+#JWT details
+#--------------------------------------------------------------------
+authentication_type=jwt
+jwt_key="&^bvaw9qSQ(h#T9^"
+
+#--------------------------------------------------------------------
+#Return Inventory
+#--------------------------------------------------------------------
+return_inventory_api=http://192.168.0.73:31000/transfers-new/api/get-return-inventory-for-store.mims?storeId=%STOREID%
+
+#--------------------------------------------------------------------
+#StoreDetails file path
+#--------------------------------------------------------------------
+upload_path="/var/www/html/uploads/whcms_stores/"
+
+#--------------------------------------------------------------------
+#Get ImageServer && Upload Info
+#--------------------------------------------------------------------
+image_server=http://192.168.0.73:31000/diagnostics/transit/image-server?clientId=%CLIENTID%&origin=%DOMAIN%
+
+image_path=http://192.168.0.73:31000/diagnostics/transit/imageurl-by-logicalname?logicalName=%LOGICALNAME%
+
+upload_image_url=%BASEPATH%/upload-doc
+
+wrong_to_validation=true
+dateReplenished=true
+meditimes_log=false
+medplus_log=false

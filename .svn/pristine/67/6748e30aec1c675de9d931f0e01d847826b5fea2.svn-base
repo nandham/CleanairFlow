@@ -1,0 +1,654 @@
+<?php
+
+namespace app\Modules\Common\Services;
+
+use App\Modules\Common\Models\CommonModel;
+// use DateInterval;
+// use DateTime;
+// require_once APPPATH . "/ThirdParty/CASlib/phpCAS.php";
+require_once APPPATH . "../vendor/autoload.php";
+// require_once APPPATH . "/Helpers/authorization_helper.php";
+
+class CommonService
+{
+    protected $jsonarr;
+    protected $common_model;
+    protected $benchmark;
+
+    public function __construct()
+    {
+        $this->common_model = new CommonModel();
+        $this->benchmark = \Config\Services::timer();
+        // $this->validation_minutes = getenv('validation_minutes');
+        // $this->host_name = getenv('cas_host_name');
+        // $this->port = getenv('cas_port_number');
+        // $this->cas_uri = getenv('cas_uri');
+    }
+
+    public function printJson($jsonarr)
+    {
+        echo json_encode($jsonarr);
+    }
+
+    public function medplusFileUpload($params)
+    {
+        if ($params["platform"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "Platform should not be empty";
+        } else if ($params["role_id"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "Roleid should not be empty";
+        } else if ($params["user_id"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "Userid should not be empty";
+        } else if ($params["image"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "Imagepath should not be empty";
+        } else {
+            $logicalName = array();
+            $base_url = getenv('image_path');
+            $serverName = array_values(array_unique(array_column($params['image'],'imageServerName')));
+
+            foreach($serverName as $key1 => $server) {
+                $base_url = str_replace('%LOGICALNAME%', $server, $base_url);
+                $server_response = $this->mplusCurl($base_url,'','getimagePath','',1,$params);
+                if(!$server_response) {
+                    $getToken = $this->getMplusToken();
+                    $getToken = base64_encode(base64_encode($getToken));
+                    $params['AccessToken'] = $getToken;
+                    $server_response = $this->mplusCurl($base_url,'','getimagePath','',1,$params);
+                }
+                if (isset($server_response['statusCode']) && $server_response['statusCode'] == 'SUCCESS') {  
+                    $var['serverName'] = $server;
+                    $var['imageBasePath'] = $server_response['response'];
+                    array_push($logicalName ,$var);
+                    unset($var);
+                }
+            }
+                foreach($params['image'] as $key => $imageData) 
+                {
+                    $search = array_search($imageData['imageServerName'], array_column($logicalName,'imageBasePath'));
+                    $params['image'][$key]['imageBasePath'] = $logicalName[$search]['imageBasePath'];
+                }
+
+                $filePath = $params['image'];
+                $this->jsonarr["success"] = true;
+                $this->jsonarr["response"]['message'] = "File uploaded successfully";
+                $this->jsonarr["response"]['imagePath'] = $filePath;
+                $this->jsonarr["response"]['ImageServerName'] = $params['image'][0]['imageServerName'];
+            }
+            $this->jsonarr['AccessToken'] = $params['AccessToken'];
+
+        return $this->jsonarr;
+    }
+
+
+    public function getImageServerInfo($params)
+    {
+        if ($params["platform"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "Platform should not be empty";
+        } else if ($params["role_id"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "Roleid should not be empty";
+        } else if ($params["user_id"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "Userid should not be empty";
+        } else if ($params["client_id"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "Userid should not be empty";
+        } else {
+            $getToken = $this->getMplusToken();
+            $getToken = base64_encode(base64_encode($getToken));
+            $params['AccessToken'] = $getToken;
+
+            $image_server_url = getenv('image_server');
+            $image_server_url = str_replace('%CLIENTID%', $params["client_id"], $image_server_url);
+            $image_server_url = str_replace('%DOMAIN%', 'WHComplaints', $image_server_url);
+            $image_server_response = $this->mplusCurl($image_server_url,'','getimageServer','',1,$params);
+            if (isset($image_server_response['statusCode']) && $image_server_response['statusCode'] == 'SUCCESS') {   
+                $this->jsonarr["success"] = true;
+                $this->jsonarr["response"] = $image_server_response['response'];
+
+                $subfolder = date('Y' ,strtotime($params['date'])).'/'.date('m',strtotime($params['date'])).date('d',strtotime($params['date']));
+                $basename = $params['date'];
+                $upload_image_url = getenv('upload_image_url');
+                $upload_image_url = str_replace('%BASEPATH%', $image_server_response['response']['imageServerUrl'], $upload_image_url);
+                $this->jsonarr["response"]['image_upload_url'] = $upload_image_url;
+                $this->jsonarr["response"]['sub_folder_name'] = $subfolder;
+                $this->jsonarr["response"]['image_type'] = 'WC';
+                $this->jsonarr["response"]['base_name'] = $basename;
+            } else {
+                $this->jsonarr["success"] = false;
+                $this->jsonarr["response"] = isset($image_server_response['message']) && $image_server_response['message'] != "" ? $image_server_response['message'] : "Please try again after some time" ;
+            }
+        }
+        
+        $this->jsonarr['AccessToken'] = $params['AccessToken'];
+        
+        return $this->jsonarr;
+    }
+
+    public function getStoreList($params) 
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Platform should not be empty";
+        } elseif ($params['user_id'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "User id should not be empty";
+        } else if ($params["role_id"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "Roleid should not be empty";
+        } elseif ($params['storeId'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Store id Should not be empty";
+        } else {
+            if($params['teritaries'] == "IN") {
+                $path = getenv('upload_path');
+                $file_name= 'StoreDetails_'.date('Y-m-d').'.json';
+                if (file_exists($path.$file_name)) {
+                    $content = file_get_contents($path.$file_name);
+                    $file_content = json_decode($content,true);
+                    if(count($file_content) > 0) {
+                        $stores['stores'] = json_decode($content,true);
+                    } else {
+                        $stores = $this->getStoreDetails();
+                    }
+                } else {
+                    $stores = $this->getStoreDetails();
+                }
+            } else {
+                // $params['storeId'] = $params['teritaries'];
+                $stores = $this->getStores($params['storeId'],2,$params);
+            }
+            if(count($stores) > 0) {
+                $this->jsonarr['success'] = true;
+                $this->jsonarr['response'] = $stores['stores'];
+                $this->jsonarr['AccessToken'] = $stores['AccessToken'];
+            } else {
+                $this->jsonarr['success'] = false;
+                $this->jsonarr['response'] = "Stores Not Found";
+            }
+        }
+        
+        return $this->jsonarr;
+    }
+
+    public function getStoreDetails()
+    {
+        $request = [];
+        $path = getenv('upload_path');
+        if (!file_exists($path)) {
+            mkdir($path, 0777, true);
+        }
+        $file_name= 'StoreDetails_'.date('Y-m-d').'.json';
+        if (file_exists($path.$file_name)) {
+            $content = file_get_contents($path.$file_name);
+            $check_content = json_decode($content,true);
+            if(!$check_content) {
+                $terrirtories = ["IN"];
+                $storeDetails = $this->getStores($terrirtories, 2 ,$request);
+                if(count($storeDetails['stores']) > 0) {
+                    $data = json_encode($storeDetails['stores']);
+                    file_put_contents($path.$file_name,$data);
+                }
+            } else {
+                $storeDetails['stores'] = $check_content;
+            }
+        } else {
+            $terrirtories = ["IN"];
+            $storeDetails = $this->getStores($terrirtories, 2, $request);
+            if(count($storeDetails['stores']) > 0) {
+                $data = json_encode($storeDetails['stores']);
+                file_put_contents($path.$file_name,$data);
+            }
+        } 
+        return $storeDetails;
+    }
+
+    public function getStores($params,$type,$request)
+    {
+        $cn = "";
+        $st = $ct = $sto = [];
+        $s = $c = $z = 0;
+        foreach ($params as $key => $value) {
+            if (strlen($value) == 2 && ($value == 'IN' || $value == 'CH' || $value == 'AE')) {
+                $cn = $value;
+            } elseif (strlen($value) == 2) {
+                $st[$s] = $value;
+                $s++;
+            } elseif (strlen($value) == 3) {
+                $ct[$c] = $value;
+                $c++;
+            } elseif (strlen($value) > 3) {
+                $sto[$z] = $value;
+                $z++;
+            }
+        }
+        $url = getenv("territory");
+        $host = getenv("host");
+        if(count($sto) > 0) {
+            $data = array(
+                'storeIds' => $sto
+            );
+        } else {
+            $data = array('countrySubname' => $cn,
+                'stateCodeList' => $st,
+                'cityCodeList' => $ct,
+                'status' => "A",
+                'storeIds' => $sto,
+                'tenantIds' => array(1,2),
+                'requiredFields' => ["storeId","name","categoryId"]
+            );
+        }
+        $response = $this->mplusCurl($url,$data,'us',$host,3,$request);
+        if(!$response) {
+            $getToken = $this->getMplusToken();
+            $getToken = base64_encode(base64_encode($getToken));
+            $request['AccessToken'] = $getToken;
+            $response = $this->mplusCurl($url,$data,'us',$host,3,$request);
+        }
+
+        $request['stores'] = [];
+        if($type == 1) {
+            foreach($response as $key => $store) {
+                array_push($request['stores'],$store['storeId']);
+            }
+        } else {
+            foreach($response as $key => $store) {
+                $request['stores'][$key]['storeId'] = $store['storeId'];
+                $request['stores'][$key]['name'] = $store['name'];
+                $request['stores'][$key]['categoryId'] = $store['categoryId'];
+            }
+        }
+        return $request;
+    }
+
+    public function storeMaster($params)
+    {
+        if ($params["platform"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "Platform should not be empty";
+        } else if ($params["role_id"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "Roleid should not be empty";
+        } else if ($params["user_id"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "Userid should not be empty";
+        }  else {
+            $url = getenv('territory_master');
+            $getList = $this->mplusCurl($url,'','StoreMaster_list','',1,$params);
+            if(!$getList) {
+                $getToken = $this->getMplusToken();
+                $getToken = base64_encode(base64_encode($getToken));
+                $params['AccessToken'] = $getToken;
+                $getList = $this->mplusCurl($url,'','StoreMaster_list','',1,$params);
+            }
+            $data = [];
+            if (count($params['country']) != 0 && count($params['states']) == 0 && count($params['cities']) == 0) {
+                foreach ($getList as $key => $country){
+                    if ($country['subName'] == implode(',',$params['country'])){
+                        array_push($data,$country);
+                    }
+                }
+            } elseif (count($params['states']) != 0 && count($params['cities']) == 0) {
+                foreach ($getList as $key1 => $value1){
+                    foreach ($value1['states'] as $key2 => $state ){
+                        foreach($params['states'] as $k => $stateName) {
+                            if ($state['subName'] == $stateName) {
+                                array_push($data, $state);
+                            }
+                        }
+                    }
+                }
+            } elseif (count($params['cities']) != 0) {
+                foreach ($getList as $value3){
+                   foreach ($value3['states'] as $states){
+                       foreach ($states['cities'] as $citys) {
+                           foreach ($params['cities'] as $k => $cityName) {
+                               if ($citys['subName'] == $cityName) {
+                                   $storeIds = $this->getStores(array($citys['subName']), 2,$params);
+                                   if(count($storeIds) > 0) {
+                                       $data = array_merge($data, array_values($storeIds));
+                                   }
+                               }
+                           }
+                       }
+                   }
+                }
+            }
+
+            $path = getenv('upload_path');
+            $file_name= 'StoreDetails_'.date('Y-m-d').'.json';
+            if (file_exists($path.$file_name)) {
+                $content = file_get_contents($path.$file_name);
+                $file_content = json_decode($content,true);
+                    if(!$file_content) {
+                        $storeDetails = $this->getStoreDetails();
+                        $content = file_get_contents($path.$file_name);
+                        $file_content = json_decode($content,true);
+                    }
+                } else {
+                    $storeDetails = $this->getStoreDetails();
+                    $content = file_get_contents($path.$file_name);
+                    $file_content = json_decode($content,true);
+                }
+                foreach ($getList as $country_key => $value3) {
+                    foreach ($value3['states'] as $state_key => $states) {
+                        foreach ($states['cities'] as $city_key => $citys) {
+                            $getList[$country_key]['states'][$state_key]['cities'][$city_key]['storeDetails'] = [];
+                            foreach ($file_content as $store_key => $store_value) {
+                                $store_city = substr($store_value['storeId'],4,3);
+                                if($store_city == $citys['subName']){
+                                    $store['store_id'] = $store_value['storeId'];
+                                    $store['store_name'] = $store_value['name'];
+                                    if( count($getList[$country_key]['states'][$state_key]['cities'][$city_key]['storeDetails']) > 0) {
+                                        $count = count($getList[$country_key]['states'][$state_key]['cities'][$city_key]['storeDetails']);
+                                        $getList[$country_key]['states'][$state_key]['cities'][$city_key]['storeDetails'][$count]['storeId'] = $store_value['storeId'];
+                                        $getList[$country_key]['states'][$state_key]['cities'][$city_key]['storeDetails'][$count]['name'] = $store_value['name'];
+                                    } else {
+                                        $getList[$country_key]['states'][$state_key]['cities'][$city_key]['storeDetails'][0]['storeId'] = $store_value['storeId'];
+                                        $getList[$country_key]['states'][$state_key]['cities'][$city_key]['storeDetails'][0]['name'] = $store_value['name'];
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                
+            $this->jsonarr["success"] = true;
+            $this->jsonarr["response"] = count($params['country']) == 0 && count($params['states']) == 0 && count($params['cities']) == 0 ? $getList : $storeIds['stores'];
+            $this->jsonarr['AccessToken'] = isset($storeIds['AccessToken']) ? $storeIds['AccessToken'] : $params['AccessToken'];
+        }
+        
+        return $this->jsonarr;
+    }
+
+    public function getStoreObject($params) 
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Platform should not be empty";
+        } elseif ($params['user_id'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "User id should not be empty";
+        } else if ($params["role_id"] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr['response'] = "Roleid should not be empty";
+        } elseif ($params['storeId'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Store id Should not be empty";
+        } else {
+            $stores = $this->getStores($params['storeId'],2,$params);
+            $object = array();
+            foreach($stores['stores'] as $key => $value) {
+                $object[$value['storeId']] = $value['name'];
+            }
+            if(count($stores['stores']) > 0) {
+                $this->jsonarr['success'] = true;
+                $this->jsonarr['response'] = (object)$object;
+            } else {
+                $this->jsonarr['success'] = false;
+                $this->jsonarr['response'] = "Stores Not Found";
+            }
+        }  
+        $this->jsonarr['AccessToken'] = $stores['AccessToken'];
+        
+        return $this->jsonarr;
+    }
+
+    public function settings($params)
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Platform should not be empty";
+        } else {
+            $prop = $_SERVER;
+            foreach($prop as $key => $value) {
+                $prop[$key] = base64_encode(base64_encode($value));
+            }
+            $prop['encryptSecretKey'] = base64_encode(base64_encode('TRANSFERS'));
+            $this->jsonarr['success'] = true;
+            $this->jsonarr['response'] = $prop;
+            $this->jsonarr['AccessToken'] = $params['AccessToken'];
+        }
+        
+        return $this->jsonarr;
+    }
+
+    public function version_get() 
+    {
+        echo phpinfo();
+    }
+
+    public function ReasonList($params)
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr['success'] = false;
+            $this->jsonarr['response'] = "Platform should not be empty";
+        } elseif ($params['user_id'] == "") {
+            $this->jsonarr['success'] = false;
+            $this->jsonarr['response'] = "User id should not be empty";
+        } else {
+            $reason_list = $this->common_model->getReasonList();
+            $this->jsonarr['success'] = true;
+            $this->jsonarr['response'] = $reason_list;
+
+            $this->jsonarr['AccessToken'] = $params['AccessToken'];
+        }
+        return $this->jsonarr;
+    }
+
+    public function mplusCurl($url,$params,$type,$host,$method,$data){
+        // Method -> 1-GET with URL params , 2-> GET with payload ,3->POST
+        // $CI =& get_instance();
+        // $CI->benchmark->mark('curl_start');
+        // $this->benchmark->start('curl_start');
+        $responseArray = array();
+        $token = "";
+        $crl = curl_init();
+        if($data['AccessToken'] != "") {
+            $token = base64_decode(base64_decode($data['AccessToken']));
+        }
+        if($token=="") {
+            return $responseArray;
+        }
+        $headers = array(
+            "Content-Type: application/json",
+            "access_token: $token",
+            "Authorization: Bearer $token",
+        );
+        if ($method == 1) {
+            $curl = array(curl_setopt($crl, CURLOPT_URL, $url));
+            curl_setopt($crl, CURLOPT_HTTPHEADER, $headers);
+        }
+        if ($method == 2) {
+            $headers = array(
+                "Host: $host",
+                "Content-length: " . strlen(json_encode($params)),
+                "Content-Type: application/json",
+                "access_token: $token",
+                "Authorization: Bearer $token"
+            );
+            $curl  = array(
+                curl_setopt($crl, CURLOPT_URL, $url),
+                curl_setopt($crl, CURLOPT_HTTPHEADER, $headers),
+                curl_setopt($crl, CURLOPT_CUSTOMREQUEST,'GET'),
+                curl_setopt($crl, CURLOPT_POSTFIELDS, json_encode($params)));
+        }
+        if ($method == 3) {
+            $curl = array(
+                curl_setopt($crl, CURLOPT_URL, $url),
+                curl_setopt($crl, CURLOPT_POST, true),
+                curl_setopt($crl, CURLOPT_HTTPHEADER, $headers),
+                curl_setopt($crl, CURLOPT_POSTFIELDS, json_encode($params)));
+        }
+        $curl;
+        curl_setopt($crl, CURLOPT_FRESH_CONNECT, true);
+        curl_setopt($crl, CURLOPT_SSL_VERIFYPEER, 0);
+        curl_setopt($crl, CURLOPT_SSL_VERIFYHOST, 0);
+        curl_setopt($crl, CURLOPT_RETURNTRANSFER, true);
+        $response = curl_exec($crl);//if($type == 'cron_ComplaintIdRefTO') {//print_R(json_encode($params));print_r($response);exit;}
+        // $CI->benchmark->mark('curl_end');
+        // $this->benchmark->stop('curl_end');
+        // $totalTime = '';
+        // $totalTime = substr(timer()->getElapsedTime('curl_start', 'curl_end'), 0, 7);
+        // $totalTime = $CI->benchmark->elapsed_time('curl_start', 'curl_end');
+        //self::createMplusLog('Header-'.$type,'',$headers,'Header');
+        // $this->createMplusLog($data,$url,$totalTime,$type);
+
+        if ($type == "cron_ComplaintIdRefTO" || $type == 'us') {
+            $this->createMplusLog($data, $url, $response, $type);
+        }
+        if($type == 'create-RefToId') {
+            $this->createMplusLog($params, $url, $response, $type);
+        }
+        $httpCode = curl_getinfo($crl, CURLINFO_HTTP_CODE);
+        if($httpCode == 401) {
+            return false;
+        }
+        $responseArray = json_decode($response, true);
+        if($type == 'ToId response') {
+                $this->createMplusLog('',$url,$responseArray['response']['toId']. ' | ' .$responseArray['response']['displayDateReplenished'],$type);
+            }
+        if ($method == 1 && $type == "product_list") {
+            $responseArray = $responseArray['response'];
+        }
+        if($responseArray) {
+            return $responseArray;
+        } else {
+            return array();
+        }
+    }
+
+    public function createMplusLog($data,$url,$responseArray,$usage){
+        // $CI =& get_instance();
+        $logpath = getenv('logpath');
+        $log_msg=array();
+        $log_msg['request']='';
+        if ($usage == 'cron_ComplaintIdRefTO' || $usage == 'us' || $usage == 'create-RefToId') {
+            $log_msg['request'] = $data;
+        }
+        $log_msg['url']=$url;
+        $log_msg['response']=$responseArray;
+        $log_msg['usage']=$usage;
+        $log_msg['date']=date("Y-m-d H:i:s");
+        $log_msg=json_encode($log_msg);
+        if (!file_exists($logpath))
+        {
+            mkdir($logpath, 0777, true);
+        }
+        $log_file_data = $logpath.'/whcms.' . date('Y-m-d') . '.log';
+        if($usage == 'create-RefToId'|| $usage == 'get_inventory' || $usage == 'product_list'
+           || $usage == 'product_detail' || $usage == 'user_role_details'
+           || $usage == 'ToId response' || $usage == 'takeComplaintRequest'
+           || $usage == 'CAS_LOGIN' || $usage == 'Header' || $usage == 'complaintDetails'
+           || $usage == 'updateComplaint' || $usage == 'complaintsList'
+           || $usage == 'CAS_LOGOUT' || $usage == 'CAS_LOGOUT_REDIRECT_URL' || $usage == 'cron_ComplaintIdRefTO'
+           || $usage == 'us') {
+            file_put_contents($log_file_data, $log_msg . "\n", FILE_APPEND);
+        }
+        return;
+    }
+
+    public function getMplusToken() {
+        // $CI =& get_instance();
+        $url = getenv('grant_url');
+        $mplus_client_id = getenv('userId');
+        $mplus_secret_key = getenv('password');
+        $headers = array(
+            "url: $url",
+            "client_id: $mplus_client_id",
+            "secret_key: $mplus_secret_key",
+            "Content-Type: application/x-www-form-urlencoded",
+        );
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS    ,"grant_type=client_credentials");
+        curl_setopt($ch, CURLOPT_USERPWD, $mplus_client_id . ":" . $mplus_secret_key);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, 0);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 0);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+        $response = curl_exec($ch);
+        $this->createMplusLog($headers,$url,$response,'generate_auth_token');
+        $responseArray = json_decode($response, true);
+        return $responseArray['access_token'];
+    }
+    public function insertData($table, $data)
+    {
+        $insert = $this->common_model->insertData($table, $data);
+        return $insert;
+    }
+
+    public function bulkInsert($table, $data)
+    {
+        $bulkInsert = $this->common_model->bulkInsert($table, $data);
+        return $bulkInsert;
+    }
+
+    public function updateBatchMultiple($tableName, $data, $key)
+    {
+        $updateBatch = $this->common_model->updateBatchMultiple($tableName, $data, $key);
+        return $updateBatch;
+    }
+
+    public function updateData($tableName,$data,$condition)
+    {
+        $update = $this->common_model->updateData($tableName, $data,$condition);
+        return $update;
+    }
+
+    public function validateToken($headers,$params)
+	{
+		if (isset($headers['Authorization']) && $headers['Authorization'] != '') {
+            $getToken = $this->common_model->getTokenDetails($params['user_id']);
+			if (count($getToken) > 0) {
+				$decodeToken = \AUTHORIZATION::validateToken($headers['Authorization']);
+				$split_tenant_id = explode('|', $decodeToken);
+				$tenant_id = explode('$', $split_tenant_id[0]);
+				$tenant_id = $tenant_id[1];
+				if ($getToken[0]['Token'] == $headers['Authorization'] && $params['tenantId'] == $tenant_id) {
+					return true;
+				} else {
+					return false;
+				}
+			}
+		} else {
+			return false;
+		}
+	}
+
+    public function authenticateCasuser($params)
+	{
+		$hostName = getenv('medplus_login_host_name');
+		$port = getenv('medplus_login_port_number');
+		$authenticationURI = getenv('authentication_uri');
+        $client_url = getenv('client_url');
+        $base_url_parts = explode('#', $client_url);
+        $base_url = $base_url_parts[0];
+		\phpCAS::client(CAS_VERSION_2_0, $hostName, (int)$port, $authenticationURI, $base_url);
+		\phpCAS::setCacheTimesForAuthRecheck(0);
+		\phpCAS::setVerbose(true);
+		\phpCAS::setNoCasServerValidation();
+		\phpCAS::handleLogoutRequests(true);
+
+		if (\phpCAS::isAuthenticated()) {
+			$userIdExplode = explode('$', \phpCAS::getUser());
+			if (strtolower($userIdExplode[0]) == strtolower($params['user_id'])) {
+				return true;
+			} else {
+				return false;
+			}
+		} else {
+			return false;
+		}
+	}
+
+    // testing 
+    public function userDetail($params) 
+    {
+        print_r('start proccess');exit;
+    }
+}

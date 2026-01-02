@@ -1,0 +1,27 @@
+<?php
+
+namespace app\Modules\Complaint\Controllers;
+
+use CodeIgniter\Controller;
+use App\Modules\Common\Services\CommonService; 
+use App\Modules\Complaint\Services\MigrationService;
+
+class Migration extends Controller 
+{
+    protected $jsonarr;
+    protected $common_service;
+    protected $migration_service;
+
+    public function __construct() {
+      $this->migration_service = new MigrationService();
+      $this->common_service = new CommonService();
+    }
+
+    public function updateToType()
+    {//print_r('hai');exit;
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->migration_service->updateToType($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+}

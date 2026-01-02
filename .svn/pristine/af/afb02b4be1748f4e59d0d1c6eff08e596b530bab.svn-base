@@ -1,0 +1,46 @@
+<?php
+
+namespace app\Modules\Complaint\Services;
+
+use App\Modules\Complaint\Models\StatusModel;
+use App\Modules\Common\Services\CommonService;
+
+class StatusService
+{
+    protected $jsonarr;
+    protected $common_service;
+    protected $status_model;
+
+    public function __construct()
+    {
+        $this->status_model = new StatusModel();
+        $this->common_service = new CommonService();
+    }
+    
+    public function statusesList($params) 
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "platform should not be empty";
+        } else {
+            $getStatuses = $this->status_model->getStatuses();
+            $object = array();
+            foreach ($getStatuses as $key => $value) {
+                $object[$value['StatusName']] = $value['Description'];
+            }
+            if($getStatuses) {
+                $this->jsonarr['success'] = true;
+                $this->jsonarr['response'] = $getStatuses;
+                $this->jsonarr['KeyValue'] = (object)$object;
+            } else {
+                $this->jsonarr["success"] = true;
+                $this->jsonarr["response"] = [];
+            }
+        }
+
+        $this->jsonarr['AccessToken'] = $params['AccessToken'];
+
+        return $this->jsonarr;
+    }
+
+}

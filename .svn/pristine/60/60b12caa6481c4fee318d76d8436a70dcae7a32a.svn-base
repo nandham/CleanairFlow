@@ -1,0 +1,419 @@
+<?php
+
+namespace app\Modules\Dashboard\Services;
+
+use App\Modules\Common\Services\CommonService;
+use App\Modules\Dashboard\Models\ComplaintsModel;
+
+class ComplaintsService 
+{
+    protected $jsonarr;
+    protected $common_service;
+    protected $complaints_model;
+
+    public function __construct() {
+        $this->complaints_model = new ComplaintsModel();
+        $this->common_service = new CommonService();
+    }
+
+    public function complaintCount($params)
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "platform should not be empty";
+        } elseif (count($params['role_id']) < 0) {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Role id should not be empty";
+        } elseif ($params['user_id'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "User id should not be empty";
+        } elseif ($params['storeId'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Store id should not be empty";
+        } else {
+            // if(getenv('medplus_log') == true) {  //Create the log for Request
+            //     $this->common_service->createMplusLog($params, $this->controller, 'only Request', "complaintCount");
+            // }
+            $month = [];
+            if (isset($params['SearchStoreId']) && is_array($params['SearchStoreId']) && count($params['SearchStoreId']) != 0) {
+                $params['storeId'] = $params['SearchStoreId'];
+            }
+            if(count($params['storeId']) != 0) {
+                // $store_id = [];  //Get store ids
+                // if(array_search("ROLE_WH_CMS_VALIDATE_COMPLAINT",$params['role_id'])) {
+                //     $storeIds = $this->getStores($params, 2);
+                //     if ($storeIds['stores'][0]['categoryId'] == 1){
+                //         $params['category_id'] = true;
+                //     }
+                //     for ($a = 0; $a < count($storeIds['stores']); $a++) {
+                //         array_push($store_id,$storeIds['stores'][$a]['storeId']);
+                //     }
+                //     if (count($storeIds) > 0) {
+                //         $params['storeId'] = $store_id;
+                //         $params['AccessToken'] = $storeIds['AccessToken'];
+                //     }
+                // } else {
+                //     $storeIds = $this->getStores($params, 1);
+                //     if (count($storeIds) > 0) {
+                //         $params['storeId'] = $storeIds['stores'];
+                //         $params['AccessToken'] = $storeIds['AccessToken'];
+                //     }
+                // } 
+
+                if(array_search("ROLE_WH_CMS_VALIDATE_COMPLAINT",$params['role_id'])) {
+                    if ($params['categoryId'] == 1){
+                        $params['category_id'] = true;
+                    }
+                }
+            }
+            $implode = implode("','", $params['storeId']);
+            $params['storeId'] = "'".$implode."'";
+            $overDue = getenv('overdue_date'); //Add search based condition from request
+            $statisticsDays = getenv('statisticsDataDays');
+            $defaultComplaintDays = getenv('defaultComplaintDays');
+            $overDueDate = '-'.$overDue.' days'; //generate days
+            $dates['overDueDate'] = date('Y-m-d',strtotime($overDueDate));
+            $dates['currentDay'] = date('Y-m-d',strtotime('+1 days'));
+            $dates['day_3'] = date('Y-m-d',strtotime('-2 days'));
+            $dates['day_15'] = date('Y-m-d',strtotime('-14 days'));
+            $lastDateCondition = '-'.$defaultComplaintDays.' days';
+            $dates['lastDay'] = date('Y-m-d',strtotime('+1 days',strtotime($lastDateCondition)));
+            $statisticsDayCondition = '-'.$statisticsDays.' days';
+            $dates['statisticsLastDay'] = date('Y-m-d',strtotime('+1 days',strtotime($statisticsDayCondition)));
+            $validationCondition = '-'.getenv('validation_overdue_days').' days';
+            $dates['overdue_validation'] = date('Y-m-d',strtotime($validationCondition));
+            $searchCondition = $this->searchCondition($params);
+            $list = $this->complaints_model->complaintsList($searchCondition,$dates); //Get the complaints list
+            $before15Days = $this->complaints_model->beforeFifteenDays($searchCondition,$dates);
+            $month[0]['current_month_status'] = $list;
+            $month[0]['currentDay'][0] = array(
+                'total_complaints' => $list[0]['today_total_complaints'],
+                'inprogress_complaints' => $list[0]['today_inprogress_complaints'],
+                'unassigned_complaints' => $list[0]['today_unassigned_complaints'],
+                'resolved_complaints' => $list[0]['today_resolved_complaints']
+            );
+            $month[0]['last3Days'][0] = array(
+                'total_complaints' => $list[0]['3days_total_complaints'],
+                'inprogress_complaints' => $list[0]['3days_inprogress_complaints'],
+                'unassigned_complaints' => $list[0]['3days_unassigned_complaints'],
+                'resolved_complaints' => $list[0]['3days_resolved_complaints']
+            );
+            $month[0]['last15Days'][0] = array(
+                'total_complaints' => $list[0]['15days_total_complaints'],
+                'inprogress_complaints' => $list[0]['15days_inprogress_complaints'],
+                'unassigned_complaints' => $list[0]['15days_unassigned_complaints'],
+                'resolved_complaints' => $list[0]['15days_resolved_complaints']
+            );
+            $month[0]['more_than_15Days'][0] = array(
+                'total_complaints' => $before15Days[0]['before_15days_total_complaints'],
+                'inprogress_complaints' => $before15Days[0]['before_15days_inprogress_complaints'],
+                'unassigned_complaints' => $before15Days[0]['before_15days_unassigned_complaints'],
+                'resolved_complaints' => $before15Days[0]['before_15days_resolved_complaints']
+            );
+            if (is_numeric(array_search("ROLE_WH_CMS_VALIDATE_COMPLAINT", $params['role_id']))) {
+                $getSetting = $this->complaints_model->getSettings();
+                if (count($getSetting) > 0 && $getSetting[0]['AllowStoreSupervisor'] == 'N') {
+                    $month = $this->monthWiseCount($month);     
+                }
+            }
+        }
+        $this->jsonarr["success"] = true;
+        $this->jsonarr["response"] = $month;
+        // if(getenv('medplus_log') == true) { //Create the log for response
+        //     $this->common_service->createMplusLog($params, $this->controller, $this->jsonarr, "complaintCount");
+        // }
+        $this->jsonarr['AccessToken'] = $params['AccessToken'];
+
+        return $this->jsonarr;
+    }
+
+    public function monthWiseCount($month)
+    {
+        foreach($month as $key => $value) {
+            $month[$key]['current_month_status'][0]['today_inprogress_complaints'] = 0;
+            $month[$key]['current_month_status'][0]['3days_inprogress_complaints'] = 0;
+            $month[$key]['current_month_status'][0]['15days_inprogress_complaints'] = 0;
+            $month[$key]['current_month_status'][0]['today_unassigned_complaints'] = 0;
+            $month[$key]['current_month_status'][0]['3days_unassigned_complaints'] = 0;
+            $month[$key]['current_month_status'][0]['15days_unassigned_complaints'] = 0;
+            $month[$key]['current_month_status'][0]['today_resolved_complaints'] = 0;
+            $month[$key]['current_month_status'][0]['3days_resolved_complaints'] = 0;
+            $month[$key]['current_month_status'][0]['15days_resolved_complaints'] = 0;
+            $month[$key]['current_month_status'][0]['resolved_complaints'] = 0;
+            $month[$key]['current_month_status'][0]['resolved_complaints_percentage'] = 0;
+            $month[$key]['current_month_status'][0]['assigned_complaints'] = 0;
+            $month[$key]['current_month_status'][0]['currentdate_assigned_complaints'] = 0;
+            $month[$key]['current_month_status'][0]['assigned_complaints_percentage'] = 0;
+            $month[$key]['current_month_status'][0]['unassigned_complaints'] = 0;
+            $month[$key]['current_month_status'][0]['unassigned_complaints_percentage'] = 0;
+            $month[$key]['current_month_status'][0]['overdue_complaints'] = 0;
+            $month[$key]['current_month_status'][0]['overdue_for_validation'] = $value['current_month_status'][0]['validation_for_explode'];
+            $month[$key]['current_month_status'][0]['short_quantity'] = $value['current_month_status'][0]['exclude_short_quantity'];
+            $month[$key]['current_month_status'][0]['short_quantity_percentage'] = $value['current_month_status'][0]['exclude_short_percentage'];
+            $month[$key]['current_month_status'][0]['excess_quantity'] = $value['current_month_status'][0]['exclude_excess_quantity'];
+            $month[$key]['current_month_status'][0]['excess_quantity_percentage'] = $value['current_month_status'][0]['exclude_excess_percentage'];
+            $month[$key]['current_month_status'][0]['excess_product'] = $value['current_month_status'][0]['exclude_excess_product'];
+            $month[$key]['current_month_status'][0]['excess_product_percentage'] = $value['current_month_status'][0]['product_excess_percentage'];
+            $month[$key]['current_month_status'][0]['product_damaged'] = $value['current_month_status'][0]['exclude_product_damaged'];
+            $month[$key]['current_month_status'][0]['product_damaged_percentage'] = $value['current_month_status'][0]['exclude_product_damaged_percentage'];
+            $month[$key]['current_month_status'][0]['wrong_to_received'] = $value['current_month_status'][0]['exclude_wrong_to_received'];
+            $month[$key]['current_month_status'][0]['wrong_to_received_percentage'] = $value['current_month_status'][0]['exclude_wrong_to_received_percentage'];
+            $month[$key]['current_month_status'][0]['unassigned_complaints'] = 0;
+
+            $month[$key]['currentDay'][0]['total_complaints'] = $month[$key]['currentDay'][0]['total_complaints'];
+            $month[$key]['currentDay'][0]['inprogress_complaints'] = 0;
+            $month[$key]['currentDay'][0]['unassigned_complaints'] = 0;
+            $month[$key]['currentDay'][0]['resolved_complaints'] = 0;
+            $month[$key]['last3Days'][0]['total_complaints'] = $month[$key]['last3Days'][0]['total_complaints'];
+            $month[$key]['last3Days'][0]['inprogress_complaints'] = 0;
+            $month[$key]['last3Days'][0]['unassigned_complaints'] = 0;
+            $month[$key]['last3Days'][0]['resolved_complaints'] = 0;
+            $month[$key]['last15Days'][0]['total_complaints'] = $month[$key]['last15Days'][0]['total_complaints'];
+            $month[$key]['last15Days'][0]['inprogress_complaints'] = 0;
+            $month[$key]['last15Days'][0]['unassigned_complaints'] = 0;
+            $month[$key]['last15Days'][0]['resolved_complaints'] = 0;
+            $month[$key]['more_than_15Days'][0]['total_complaints'] = $month[$key]['more_than_15Days'][0]['total_complaints'];
+            $month[$key]['more_than_15Days'][0]['inprogress_complaints'] = 0;
+            $month[$key]['more_than_15Days'][0]['unassigned_complaints'] = 0;
+            $month[$key]['more_than_15Days'][0]['resolved_complaints'] = 0;
+       }
+       return $month;
+    }
+
+    //Month Wise complaints status
+    public function complaintGraph($params)
+    {
+        if ($params['platform'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "platform should not be empty";
+        } elseif ($params['user_id'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "User id should not be empty";
+        } elseif ($params['storeId'] == "") {
+            $this->jsonarr["success"] = false;
+            $this->jsonarr["response"] = "Store id should not be empty";
+        } else {
+            // if(getenv('medplus_log') == true) { //Create the log for request
+            //     $this->common_service->createMplusLog($params, $this->controller, 'only Request', "complaintGraph");
+            // }
+            if (isset($params['SearchStoreId']) && is_array($params['SearchStoreId']) && count($params['SearchStoreId']) != 0) {
+                $params['storeId'] = $params['SearchStoreId'];
+            }
+            if(count($params['storeId']) != 0) { //Get store ids
+                // $store_id = [];
+                // if(array_search("ROLE_WH_CMS_VALIDATE_COMPLAINT",$params['role_id'])) {
+                //     $storeIds = $this->getStores($params, 2);
+                //     if ($storeIds['stores'][0]['categoryId'] == 1){
+                //         $params['category_id'] = true;
+                //     }
+                //     for ($a = 0; $a < count($storeIds['stores']); $a++) {
+                //         array_push($store_id,$storeIds['stores'][$a]['storeId']);
+                //     }
+                //     if (count($storeIds) > 0) {
+                //         $params['storeId'] = $store_id;
+                //         $params['AccessToken'] = $storeIds['AccessToken'];
+                //     }
+                // } else {
+                //     $storeIds = $this->getStores($params, 1);
+                //     if (count($storeIds['stores']) > 0) {
+                //         $params['storeId'] = $storeIds['stores'];
+                //         $params['AccessToken'] = $storeIds['AccessToken'];
+                //     }
+                // } 
+
+                if(array_search("ROLE_WH_CMS_VALIDATE_COMPLAINT",$params['role_id'])) {
+                    if ($params['categoryId'] == 1){
+                        $params['category_id'] = true;
+                    }
+                }
+            }
+            $implode = implode("','", $params['storeId']);
+            $params['storeId'] = "'".$implode."'";
+            $defaultComplaintDays = getenv('defaultComplaintDays');
+            //generate days
+            $dates['currentDay'] = date('Y-m-d',strtotime('+1 days'));
+            $lastDateCondition = '-'.$defaultComplaintDays.' days';
+            $dates['lastDay'] = date('Y-m-d',strtotime('+1 days',strtotime($lastDateCondition)));
+            //Add search based condition from request
+            $searchCondition = $this->searchCondition($params);
+            //Get month wise complaint Count
+            $getComplaintsCount = $this->complaints_model->getComplaintsCount($searchCondition,$dates);
+            $monthArray =[];
+            for ($i = 0; $i <= 11; $i++) {
+                $monthArray[$i]['monthname'] = date("M", strtotime( date( 'Y-m-01' )." -$i months"));
+                $monthArray[$i]['yearname'] = date("Y", strtotime( date( 'Y-m-01' )." -$i months"));
+                $monthArray[$i]['total']= 0;
+                $monthArray[$i]['resolved']= 0;
+                $monthArray[$i]['unassigned']= 0;
+                $monthArray[$i]['assigned'] = 0;
+            }
+            foreach ($monthArray as $key =>$value){
+                foreach ($getComplaintsCount as $key1 =>$value1){
+                    if($value['monthname'] == $value1['monthname']){
+                        $monthArray[$key]['total'] = intval($value1['total']);
+                        $monthArray[$key]['resolved'] = intval($value1['resolved']);
+                        $monthArray[$key]['unassigned'] = intval($value1['unassigned']);
+                        $monthArray[$key]['assigned'] = intval($value1['assigned']);
+                    }
+                }
+            }
+            if (is_numeric(array_search("ROLE_WH_CMS_VALIDATE_COMPLAINT", $params['role_id']))) {
+                $getSetting = $this->complaints_model->getSettings();
+                if (count($getSetting) > 0 && $getSetting[0]['AllowStoreSupervisor'] == 'N') {
+                     $monthArray = [];
+                }
+            }    
+            $this->jsonarr['success'] = true;
+            $this->jsonarr['response'] = $monthArray;
+        }
+        $this->jsonarr['AccessToken'] = $params['AccessToken'];
+
+        // if(getenv('medplus_log') == true) {
+        //     $this->common_service->createMplusLog($params, $this->controller, $this->jsonarr, "complaintGraph");
+        // }
+        return $this->jsonarr;
+    }
+
+    //Get store Details
+    public function getStores($params,$type)
+    {
+        $cn = "";
+        $st = $ct = $sto = [];
+        $s = $c = $z = 0;
+        foreach ($params['storeId'] as $key => $value) {
+            if (strlen($value) == 2 && ($value == 'IN' || $value == 'CH' || $value == 'AE')) {
+                $cn = $value;
+            } elseif (strlen($value) == 2) {
+                $st[$s] = $value;
+                $s++;
+            } elseif (strlen($value) == 3) {
+                $ct[$c] = $value;
+                $c++;
+            } elseif (strlen($value) > 3) {
+                $sto[$z] = $value;
+                $z++;
+            }
+        }
+        $url = getenv("territory");
+        $host = getenv("host");
+        if(count($sto) > 0) {
+            $data = array('storeIds' => $sto);
+        } else {
+            $data = array('countrySubname' => $cn,
+                'stateCodeList' => $st,
+                'cityCodeList' => $ct,
+                'status' => "A",
+                'storeIds' => $sto,
+                'tenantIds' => array(1,2),
+                'requiredFields' => ["storeId","name","categoryId"]
+            );
+        }
+        //Get the store Details
+        $response = $this->common_service->mplusCurl($url, $data, 'us', $host,3,$params);
+        if(!$response) {
+            $getToken = $this->common_service->getMplusToken();
+            $getToken = base64_encode(base64_encode($getToken));
+            $params['AccessToken'] = $getToken;
+            $response = $this->common_service->mplusCurl($url, $data, 'us', $host,3,$params);
+        }
+        $params['stores'] = [];
+        if($type == 1) {
+            foreach($response as $key => $store) {
+                array_push($params['stores'],$store['storeId']);
+            }
+        } else {
+            foreach($response as $key => $store) {
+                $params['stores'][$key]['storeId'] = $store['storeId'];
+                $params['stores'][$key]['name'] = $store['name'];
+                $params['stores'][$key]['categoryId'] = $store['categoryId'];
+            }
+        }
+        return $params;
+    }
+
+    //Add search based condition from request
+    public function searchCondition($params) 
+    { 
+        if (!isset($params['category_id'])) {
+            $params['category_id'] = false;
+        }
+        $wheres = [];
+        if(is_array($params['WarehouseId'])) {
+            $warehouseImplode = implode("','", $params['WarehouseId']);
+            $params['WarehouseId'] = "'".$warehouseImplode."'";
+        } else {
+            $params['WarehouseId'] = "'".$params['WarehouseId']."'";
+        }
+        if(is_array($params['ComplaintCatId'])) {
+            $params['ComplaintCatId'] = implode(",", $params['ComplaintCatId']);
+        }
+        if(is_array($params['status'])) {
+            $statusImplode = implode("','", $params['status']);
+            $params['status'] = "'".$statusImplode."'";
+        } else {
+            $params['status'] = "'".$params['status']."'";
+        }
+        $searchCondition = '';
+        if (isset($params['ToId']) && $params['ToId'] != '') {
+            $wheres[] = "(ToId = '{$params['ToId']}' OR RefToId = '{$params['ToId']}')";
+        }
+        if ((is_numeric(array_search("ROLE_SO_PHARMA_SALES_ASST",$params['role_id'])) ||
+            is_numeric(array_search("ROLE_SO_POS_SALE_PERSON",$params['role_id']))) &&
+            $params['storeId'] != '') {
+            $wheres[] = "ToStoreId IN ({$params['storeId']})";
+        }
+        if (is_numeric(array_search("ROLE_WH_CMS_VIEW_COMPLAINT",$params['role_id'])) && $params['storeId'] != '') {
+            if ($params['category_id']){
+                $wheres[] = "ToStoreId IN ({$params['storeId']})";
+            } else {
+                $wheres[] = "FromStoreId IN ({$params['storeId']})";
+            }
+        }
+        if(isset($params['WarehouseId']) && $params['WarehouseId'] != '' && $params['WarehouseId'] != "''") {
+            $wheres[] = "FromStoreId IN ({$params['WarehouseId']})";
+        }
+        if (isset($params['FromStoreId']) && !empty($params['FromStoreId'])) {
+            $wheres[] = "FromStoreId = '{$params['FromStoreId']}'";
+        }
+        if (isset($params['ToStoreId']) && !empty($params['ToStoreId'])) {
+            $wheres[] = "ToStoreId = '{$params['ToStoreId']}'";
+        }
+        if (isset($params['ComplaintId']) && !empty($params['ComplaintId'])) {
+            $wheres[] = "ComplaintId = {$params['ComplaintId']}";
+        }
+        if (isset($params['ComplaintCatId']) && !empty($params['ComplaintCatId'])) {
+            $wheres[] = "ComplaintSubCatId IN ({$params['ComplaintCatId']})";
+        }
+        if (isset($params['ProductId']) && !empty($params['ProductId'])) {
+            $wheres[] = "ProductId LIKE '%{$params['ProductId']}%'";
+        }
+        if (isset($params['ProductName']) && !empty($params['ProductName'])) {
+            $wheres[] = "ProductName LIKE '%{$params['ProductName']}%'";
+        }
+        if (isset($params['CreatedBy']) && !empty($params['CreatedBy'])) {
+            $wheres[] = "CreatedBy LIKE '%{$params['CreatedBy']}%'";
+        }
+        if (isset($params['status']) && $params['status'] != '' && $params['status'] != "''") {
+            $wheres[] = "status IN ({$params['status']})";
+        }
+        if (isset($params['FromDate']) && !empty($params['FromDate']) && isset($params['ToDate']) && empty($params['ToDate'])) {
+            $wheres[] = "DateCreated BETWEEN '{$params['FromDate']}' AND CURRENT_DATE()";
+        }
+        if(isset($params['FromDate']) && !empty($params['FromDate']) && isset($params['ToDate']) && !empty($params['ToDate'])) {
+                $params['ToDate'] = date('Y-m-d',strtotime('+1 days',strtotime($params['ToDate'])));
+            $wheres[] = "DateCreated BETWEEN '{$params['FromDate']}' AND '{$params['ToDate']}'";
+        }
+        //store supervisor filter
+        if (is_numeric(array_search("ROLE_WH_CMS_VALIDATE_COMPLAINT", $params['role_id']))) {
+            $getSetting = $this->complaints_model->getSettings();
+            if (count($getSetting) > 0 && $getSetting[0]['AllowStoreSupervisor'] == 'Y') {
+                $wheres[] = "ComplaintSubCatId IN ({$getSetting[0]['ComplaintCategoryId']})";
+            }
+        }
+        if (count($wheres) > 0) {
+            $searchCondition = " WHERE " . implode(" AND ", $wheres);
+        }
+        return $searchCondition;
+    }
+
+}

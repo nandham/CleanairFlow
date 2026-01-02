@@ -1,0 +1,27 @@
+<?php
+namespace app\Modules\Complaint\Controllers;
+
+use CodeIgniter\Controller;
+use App\Modules\Common\Services\CommonService;
+use App\Modules\Complaint\Services\CategoryService;
+
+class Category extends Controller
+{
+   protected $jsonarr;
+   protected $common_service;
+   protected $category_service;
+
+   public function __construct()
+   {
+      $this->common_service = new CommonService();
+      $this->category_service = new CategoryService();
+   }
+
+    public function categoryList()
+    {//print_r('hai');exit;
+      $params = json_decode(file_get_contents("php://input"),true);
+      $this->jsonarr = $this->category_service->categoryList($params);
+      $this->common_service->printJson($this->jsonarr);
+    }
+
+}

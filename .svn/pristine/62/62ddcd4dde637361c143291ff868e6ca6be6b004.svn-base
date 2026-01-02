@@ -1,0 +1,36 @@
+use ums;
+begin;
+
+INSERT INTO `tbl_module_groups_new` (`GroupName`, `ModuleId`, `Status`, `ExcludeForAbscond`, `CreatedBy`, `DateCreated`) 
+VALUES ('WH CMS Store Supervisor', '14', 'A', 'N', 'TM10027', now());
+SET @SupervisorGroupId := LAST_INSERT_ID();
+
+INSERT INTO `tbl_module_groups_new` (`GroupName`, `ModuleId`, `Status`, `ExcludeForAbscond`, `CreatedBy`, `DateCreated`) 
+VALUES ('WH CMS Admin Configuration', '14', 'A', 'N', 'TM10027', now());
+SET @AdminGroupId := LAST_INSERT_ID();
+
+SELECT @ViewComplaint := RoleId FROM `tbl_roles` WHERE RoleName = 'ROLE_WH_CMS_VIEW_COMPLAINT';
+SELECT @dashboardComplaint := RoleId FROM `tbl_roles` WHERE RoleName = 'ROLE_WH_CMS_VIEW_DASHBOARD';
+SELECT @CommentsComplaint := RoleId FROM `tbl_roles` WHERE RoleName = 'ROLE_WH_CMS_MAKE_INTERNAL_COMMENTS';
+
+INSERT INTO `tbl_roles` (`ModuleId`, `RoleName`, `RoleDesc`, `Status`, `CreatedBy`, `DateCreated`) 
+VALUES (14, 'ROLE_WH_CMS_VALIDATE_COMPLAINT', 'ROLE_WH_CMS_VALIDATE_COMPLAINT', 'A', 'TM10027', now());
+SET @storeSupervisorRoleId := LAST_INSERT_ID();
+
+INSERT INTO `tbl_roles` (`ModuleId`, `RoleName`, `RoleDesc`, `Status`, `CreatedBy`, `DateCreated`) 
+VALUES (14, 'ROLE_WH_CMS_CONFIGURE_SETTINGS', 'ROLE_WH_CMS_CONFIGURE_SETTINGS', 'A', 'TM10027', now());
+SET @adminSettingsRoleId := LAST_INSERT_ID();
+
+INSERT INTO `tbl_group_roles` (`GroupId`, `RoleId`, `Status`, `CreatedBy`, `DateCreated`) 
+VALUES (@SupervisorGroupId, @ViewComplaint, 'A', 'TM10027', now());
+INSERT INTO `tbl_group_roles` (`GroupId`, `RoleId`, `Status`, `CreatedBy`, `DateCreated`) 
+VALUES (@SupervisorGroupId, @dashboardComplaint, 'A', 'TM10027', now());
+INSERT INTO `tbl_group_roles` (`GroupId`, `RoleId`, `Status`, `CreatedBy`, `DateCreated`) 
+VALUES (@SupervisorGroupId, @CommentsComplaint, 'A', 'TM10027', now());
+INSERT INTO `tbl_group_roles` (`GroupId`, `RoleId`, `Status`, `CreatedBy`, `DateCreated`) 
+VALUES (@SupervisorGroupId, @storeSupervisorRoleId, 'A', 'TM10027', now());
+
+INSERT INTO `tbl_group_roles` (`GroupId`, `RoleId`, `Status`, `CreatedBy`, `DateCreated`) 
+VALUES (@AdminGroupId, @adminSettingsRoleId, 'A', 'TM10027', now());
+
+COMMIT;

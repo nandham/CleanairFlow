@@ -1,0 +1,20 @@
+<?php
+namespace App\Modules\Auth\Models;
+
+use CodeIgniter\Model;
+
+class AuthModel extends Model
+{
+    public function __construct()
+    {
+       $this->db= \Config\Database::connect();
+    }
+
+    public function checkAccessToken($condition)
+    {
+        $list = $this->db->query("SELECT UserId FROM tbl_accesstoken $condition ")->getResultArray();//print_r($this->db->getLastQuery());exit;
+        $this->db->close();
+        return $list;
+    }
+    
+}

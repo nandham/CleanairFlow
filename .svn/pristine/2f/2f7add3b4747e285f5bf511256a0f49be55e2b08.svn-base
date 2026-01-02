@@ -1,0 +1,46 @@
+<?php
+
+namespace app\Modules\Complaint\Services;
+
+use App\Modules\Complaint\Models\MigrationModel;
+use App\Modules\Common\Services\CommonService;
+
+class MigrationService
+{
+    protected $jsonarr;
+    protected $common_service;
+    protected $migration_model;
+
+    public function __construct()
+    {
+        $this->migration_model = new MigrationModel();
+        $this->common_service = new CommonService();
+    }
+
+    public function updateToType($params)
+    {
+        $updateTo = [];
+        $getAllComplaint = $this->migration_model->complaintList();
+        $url =  getenv('to_api');
+        foreach($getAllComplaint as $key => $value) {    
+            $url = str_replace('%TOID%', $value['ToId'], $url);
+            $url = str_replace('%FROMSTORE%', '', $url);
+            $url = str_replace('%TOSTORE%', $value['ToStoreId'], $url);
+            $getToken = $this->common_service->getMplusToken();
+            $getToken = base64_encode(base64_encode($getToken));
+            $params['AccessToken'] = $getToken;
+            $getToDetails =$this->common_service->mplusCurl($url, '', 'ToId response', '', 1, $params);
+            if (isset($getToDetails['statusCode']) && $getToDetails['statusCode'] == 'SUCCESS') {
+                $updateTo[$key]['ComplaintId'] = $value['ComplaintId'];
+                $updateTo[$key]['TransferType'] = $getToDetails['response']['invoiced'] == true ? 'INTERSTATE_TO' : $getToDetails['response']['transferType'];
+            }
+        }
+        if (count($updateTo) > 0) {
+            $this->$this->common_service->updateBatchMultiple('tbl_whcms_complaints', $updateTo, 'ComplaintId');
+        }
+        $this->jsonarr['success'] = True;
+        $this->jsonarr['response'] = "complaints Updated Successfully";
+        return $this->jsonarr;
+    }
+
+}

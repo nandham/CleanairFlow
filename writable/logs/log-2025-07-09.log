@@ -1,0 +1,6 @@
+CRITICAL - 2025-07-09 12:19:11 --> Cannot access offset of type string on string
+in APPPATH/Filters/FiltersAuth.php on line 53.
+ 1 SYSTEMPATH/Filters/Filters.php(196): App\Filters\FiltersAuth->after()
+ 2 SYSTEMPATH/CodeIgniter.php(477): CodeIgniter\Filters\Filters->run()
+ 3 SYSTEMPATH/CodeIgniter.php(340): CodeIgniter\CodeIgniter->handleRequest()
+ 4 FCPATH/index.php(80): CodeIgniter\CodeIgniter->run()

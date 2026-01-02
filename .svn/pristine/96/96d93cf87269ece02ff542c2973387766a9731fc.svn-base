@@ -1,0 +1,76 @@
+<?php
+namespace App\Modules\Common\Controllers;
+
+use CodeIgniter\Controller;
+use App\Modules\Common\Services\CommonService;
+
+
+class Common extends Controller 
+{
+  protected $jsonarr;
+  protected $common_service;
+
+  public function __construct()
+  {
+    $this->common_service = new CommonService();
+  }
+
+  public function medplusFileUpload()
+  {
+    $params = json_decode(file_get_contents("php://input"),true);
+    $this->jsonarr = $this->common_service->medplusFileUpload($params);
+    $this->common_service->printJson( $this->jsonarr);
+  }
+
+  public function getImageServerInfo()
+  {
+    $params = json_decode(file_get_contents("php://input"), true);
+    $this->jsonarr = $this->common_service->getImageServerInfo($params);
+    $this->common_service->printJson($this->jsonarr);
+  }
+
+  public function getStoreList()
+  {
+    $params = json_decode(file_get_contents("php://input"), true);
+    $this->jsonarr = $this->common_service->getStoreList($params);
+    $this->common_service->printJson($this->jsonarr);
+  }
+
+  public function storeMaster()
+  {
+    $params = json_decode(file_get_contents("php://input"), true);
+    $this->jsonarr = $this->common_service->storeMaster($params);
+    $this->common_service->printJson($this->jsonarr);
+  }
+
+  public function getStoreObject()
+  {
+    $params = json_decode(file_get_contents("php://input"), true);
+    $this->jsonarr = $this->common_service->getStoreObject($params);
+    $this->common_service->printJson($this->jsonarr);
+  }
+
+  public function settings()
+  {
+    $params = json_decode(file_get_contents("php://input"), true);
+    $this->jsonarr = $this->common_service->settings($params);
+    $this->common_service->printJson($this->jsonarr);
+  }
+
+  public function ReasonList()
+  {
+    $params = json_decode(file_get_contents("php://input"), true);
+    $this->jsonarr = $this->common_service->ReasonList($params,'hoppingcenterlist');
+    $this->common_service->printJson($this->jsonarr);
+  }
+
+  // testing
+
+  public function userDetail() 
+    {//print_R('hai welcome');exit;
+      $params = json_decode(file_get_contents('php://input'), true);
+      $this->jsonarr = $this->common_service->userDetail($params);
+      $this->common_service->printJson( $this->jsonarr);
+    }
+  
+}

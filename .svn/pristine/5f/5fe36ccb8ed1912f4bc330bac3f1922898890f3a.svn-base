@@ -1,0 +1,48 @@
+CRITICAL - 2024-12-12 17:31:36 --> Class 'app\Modules\Complaint\Services\CronService' not found
+in APPPATH/Modules/Complaint/Controllers/Cron.php on line 12.
+ 1 SYSTEMPATH/CodeIgniter.php(866): app\Modules\Complaint\Controllers\Cron->__construct()
+ 2 SYSTEMPATH/CodeIgniter.php(448): CodeIgniter\CodeIgniter->createController()
+ 3 SYSTEMPATH/CodeIgniter.php(340): CodeIgniter\CodeIgniter->handleRequest()
+ 4 FCPATH/index.php(80): CodeIgniter\CodeIgniter->run()
+CRITICAL - 2024-12-12 17:32:32 --> Class 'app\Modules\Complaint\Services\CronService' not found
+in APPPATH/Modules/Complaint/Controllers/Cron.php on line 12.
+ 1 SYSTEMPATH/CodeIgniter.php(866): app\Modules\Complaint\Controllers\Cron->__construct()
+ 2 SYSTEMPATH/CodeIgniter.php(448): CodeIgniter\CodeIgniter->createController()
+ 3 SYSTEMPATH/CodeIgniter.php(340): CodeIgniter\CodeIgniter->handleRequest()
+ 4 FCPATH/index.php(80): CodeIgniter\CodeIgniter->run()
+CRITICAL - 2024-12-12 17:34:22 --> Class 'app\Modules\Complaint\Services\CronService' not found
+in APPPATH/Modules/Complaint/Controllers/Cron.php on line 12.
+ 1 SYSTEMPATH/CodeIgniter.php(866): app\Modules\Complaint\Controllers\Cron->__construct()
+ 2 SYSTEMPATH/CodeIgniter.php(448): CodeIgniter\CodeIgniter->createController()
+ 3 SYSTEMPATH/CodeIgniter.php(340): CodeIgniter\CodeIgniter->handleRequest()
+ 4 FCPATH/index.php(80): CodeIgniter\CodeIgniter->run()
+CRITICAL - 2024-12-12 17:34:58 --> Class 'app\Modules\Complaint\Services\CronService' not found
+in APPPATH/Modules/Complaint/Controllers/Cron.php on line 12.
+ 1 SYSTEMPATH/CodeIgniter.php(866): app\Modules\Complaint\Controllers\Cron->__construct()
+ 2 SYSTEMPATH/CodeIgniter.php(448): CodeIgniter\CodeIgniter->createController()
+ 3 SYSTEMPATH/CodeIgniter.php(340): CodeIgniter\CodeIgniter->handleRequest()
+ 4 FCPATH/index.php(80): CodeIgniter\CodeIgniter->run()
+CRITICAL - 2024-12-12 17:42:30 --> Undefined property: app\Modules\Complaint\Services\CronService::$input
+in APPPATH/Modules/Complaint/Services/CronService.php on line 380.
+ 1 APPPATH/Modules/Complaint/Services/CronService.php(380): CodeIgniter\Debug\Exceptions->errorHandler()
+ 2 APPPATH/Modules/Complaint/Controllers/Cron.php(35): app\Modules\Complaint\Services\CronService->generateRefTOForComplaintId()
+ 3 SYSTEMPATH/CodeIgniter.php(903): app\Modules\Complaint\Controllers\Cron->generateRefTOForComplaintId()
+ 4 SYSTEMPATH/CodeIgniter.php(457): CodeIgniter\CodeIgniter->runController()
+ 5 SYSTEMPATH/CodeIgniter.php(340): CodeIgniter\CodeIgniter->handleRequest()
+ 6 FCPATH/index.php(80): CodeIgniter\CodeIgniter->run()
+CRITICAL - 2024-12-12 17:55:38 --> Undefined property: app\Modules\Complaint\Services\CronService::$jsonarr
+in APPPATH/Modules/Complaint/Services/CronService.php on line 185.
+ 1 APPPATH/Modules/Complaint/Services/CronService.php(185): CodeIgniter\Debug\Exceptions->errorHandler()
+ 2 APPPATH/Modules/Complaint/Controllers/Cron.php(17): app\Modules\Complaint\Services\CronService->generateRefTOId()
+ 3 SYSTEMPATH/CodeIgniter.php(903): app\Modules\Complaint\Controllers\Cron->generateRefTOId()
+ 4 SYSTEMPATH/CodeIgniter.php(457): CodeIgniter\CodeIgniter->runController()
+ 5 SYSTEMPATH/CodeIgniter.php(340): CodeIgniter\CodeIgniter->handleRequest()
+ 6 FCPATH/index.php(80): CodeIgniter\CodeIgniter->run()
+CRITICAL - 2024-12-12 18:37:30 --> Trying to access array offset on value of type null
+in APPPATH/Modules/Complaint/Services/CronService.php on line 383.
+ 1 APPPATH/Modules/Complaint/Services/CronService.php(383): CodeIgniter\Debug\Exceptions->errorHandler()
+ 2 APPPATH/Modules/Complaint/Controllers/Cron.php(35): app\Modules\Complaint\Services\CronService->generateRefTOForComplaintId()
+ 3 SYSTEMPATH/CodeIgniter.php(903): app\Modules\Complaint\Controllers\Cron->generateRefTOForComplaintId()
+ 4 SYSTEMPATH/CodeIgniter.php(457): CodeIgniter\CodeIgniter->runController()
+ 5 SYSTEMPATH/CodeIgniter.php(340): CodeIgniter\CodeIgniter->handleRequest()
+ 6 FCPATH/index.php(80): CodeIgniter\CodeIgniter->run()

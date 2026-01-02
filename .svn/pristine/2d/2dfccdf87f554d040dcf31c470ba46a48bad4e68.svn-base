@@ -1,0 +1,46 @@
+use whcms;
+begin;
+
+CREATE TABLE `tbl_whcms_settings` (
+ `Id` int NOT NULL AUTO_INCREMENT,
+ `AllowStoreSupervisor` char(1) NOT NULL,
+ `ComplaintCategoryId` varchar(15) DEFAULT NULL,
+ `CreatedBy` varchar(20) NOT NULL,
+ `CreatedDate` datetime NOT NULL,
+ `ModifiedBy` varchar(20) DEFAULT NULL,
+ `ModifiedDate` datetime DEFAULT NULL,
+ `SysTime` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+ PRIMARY KEY (`Id`)
+) ENGINE=InnoDB;
+
+CREATE TABLE `tbl_whcms_settings_log` (
+ `Id` int NOT NULL,
+ `AllowStoreSupervisor` char(1) NOT NULL,
+ `ComplaintCategoryId` varchar(15) DEFAULT NULL,
+ `CreatedBy` varchar(20) NOT NULL,
+ `CreatedDate` datetime NOT NULL,
+ `ModifiedBy` varchar(20) DEFAULT NULL,
+ `ModifiedDate` datetime DEFAULT NULL,
+ `SysTime` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE `tbl_whcms_reason_master` (
+  `ReasonId` int NOT NULL AUTO_INCREMENT,
+  `ReasonName` varchar(255) NOT NULL,
+  `CreatedBy` varchar(20) NOT NULL,
+  `CreatedDate` datetime NOT NULL,
+  `ModifiedBy` varchar(20) DEFAULT NULL,
+  `ModifiedDate` datetime DEFAULT NULL,
+  `SysTime` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`ReasonId`)
+) ENGINE=InnoDB;
+
+Alter table tbl_whcms_complaint_track Add ReasonId int default null after Status;
+
+ALTER TABLE tbl_whcms_complaints Add ValidatedBy VARCHAR(255) default null after RefToId;
+ALTER TABLE tbl_whcms_complaints Add DateValidated datetime DEFAULT NULL after ValidatedBy;
+
+ALTER TABLE tbl_whcms_complaints_log Add ValidatedBy VARCHAR(255) default null after RefToId;
+ALTER TABLE tbl_whcms_complaints_log Add DateValidated datetime DEFAULT NULL after ValidatedBy;
+
+COMMIT;

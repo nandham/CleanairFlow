@@ -1,0 +1,80 @@
+<?php
+namespace app\Modules\Auth\Controllers;
+
+use CodeIgniter\Controller;
+use App\Modules\Common\Services\CommonService;
+use App\Modules\Auth\Services\AuthService;
+
+class Auth extends Controller
+{
+  protected $jsonarr;
+  protected $common_service;
+  protected $auth_service;
+
+  public function __construct()
+   {
+      $this->common_service = new CommonService();
+      $this->auth_service = new AuthService();
+   }
+
+   public function index()
+    {            
+      // $request_params = $_REQUEST['type'];
+      $client_url = $this->auth_service->validateCasUser();
+      header('Location: ' . $client_url);
+    }
+
+    public function checkindex()
+    {
+        $params = $_REQUEST;
+        $this->auth_service->logoutRequestFromOtherSource($params);
+    }
+
+    public function casLoginUrl()
+    {
+      $this->jsonarr = $this->auth_service->casLoginUrl();
+      $this->common_service->printJson( $this->jsonarr);
+    }
+
+    public function logout()
+    {
+      $params = $_REQUEST;
+      $this->jsonarr["success"] = true;
+      $this->jsonarr["response"] = $this->auth_service->logout($params);
+      $this->common_service->printJson( $this->jsonarr);
+    }
+
+    public function userDetail() 
+    {
+      $params = json_decode(file_get_contents('php://input'), true);
+      $this->jsonarr = $this->auth_service->userDetail($params);
+      $this->common_service->printJson( $this->jsonarr);
+    }
+
+    public function userRoleDetail() 
+    {
+      $params = json_decode(file_get_contents('php://input'), true);
+      $this->jsonarr = $this->auth_service->userRoleDetail($params);
+      $this->common_service->printJson( $this->jsonarr);
+    }
+
+    public function authenticateCasUser() 
+    {
+      $params = json_decode(file_get_contents('php://input'), true);
+      $this->jsonarr = $this->auth_service->authenticateCasUser($params);
+      $this->common_service->printJson( $this->jsonarr);
+    }
+
+    
+
+    public function getToken()
+    {
+      $this->jsonarr = $this->auth_service->getToken();
+      $this->common_service->printJson( $this->jsonarr);
+    }
+
+    
+
+    
+}
+

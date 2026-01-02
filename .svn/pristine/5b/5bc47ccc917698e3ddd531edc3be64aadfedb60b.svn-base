@@ -1,0 +1,154 @@
+<?php
+namespace App\Modules\Complaint\Models;
+
+use CodeIgniter\Model;
+
+class ComplaintModel extends Model
+{
+    public function __construct()
+    {
+       $this->db= \Config\Database::connect();
+    }
+
+    public function complaintsList($condition,$orderCondition,$params,$type,$dates) 
+    {
+        $limit = '';
+        if($type == 1) 
+        {
+            $lowerLimit = ($params["pageno"] - 1) * $params["recordsperpage"];
+            $upperLimit = $params["recordsperpage"];
+            $limit = "LIMIT {$lowerLimit},{$upperLimit}";
+            $data = $this->db->query("SELECT c.ComplaintId,c.ToId,c.ProductId,c.ProductName,c.Batch,c.ShippedQuantity,c.ReceivedQuantity,
+                                  c.ComplaintCatId,c.ComplaintSubCatId,c.FromStoreId, c.FromStoreName, IFNULL(c.Remarks,'') as Remarks,
+                                  (CASE WHEN c.Status IN  ('N','Y') AND c.DateCreated < '{$dates['overDueDate']}' THEN 1 ELSE 0 END) as OverDue,
+                                  (CASE WHEN c.Status IN  ('N','B') AND c.DateCreated < '{$dates['overdue_validation']}' THEN 1 ELSE 0 END) as overdue_for_validation,
+                                  c.ToStoreId, c.ToStoreName, c.Status, c.RefToId, c.CreatedBy, c.ModifiedBy,
+                                  DATE_FORMAT(c.DateCreated,'%Y-%m-%d') as CreatedData,c.DateCreated,c.DateModified,c.SysTime,c.AssignedTo,
+                                  (CASE WHEN c.Status IN ('B','S','Q') THEN c.ValidatedBy
+                                  ELSE '' END) as PickedTo,
+                                  c.DateModified as ComplaintClosedDate, '0' as SettingsStatus, c.TransferType, c.RefToType
+                                  FROM tbl_whcms_complaints c
+                                  WHERE $condition $orderCondition $limit")->getResultArray();
+        } else {
+            $data = $this->db->query("SELECT count(c.ComplaintId) AS count
+                                        FROM tbl_whcms_complaints c
+                                        WHERE $condition $orderCondition $limit")->getRowArray();
+        }
+        $this->db->close();
+        return $data;
+    }
+
+    public function getComplaintImages($complaintIds) 
+    {
+        $data = $this->db->query("SELECT ct.ComplaintId,ci.ComplaintTrackId,ci.ImagePath
+                                  FROM tbl_whcms_complaint_images ci
+                                  LEFT JOIN tbl_whcms_complaint_track ct ON ci.ComplaintTrackId = ct.ComplaintTrackId
+                                  LEFT JOIN tbl_whcms_complaints c ON ct.ComplaintId = c.ComplaintId 
+                                  WHERE c.ComplaintId IN ($complaintIds)")->getResultArray();
+        $this->db->close();
+        return $data;
+    }
+
+    public function complaintDetail($params) 
+    {
+        $data = $this->db->query("SELECT c.ProductName,ct.DateCreated,ct.ComplaintId,ct.AssignedTo,
+                                  ct.ComplaintTrackId,ct.Status,IFNULL(cr.Remarks,'') AS Remarks, IFNULL(c.Remarks,'') as ComplaintRemarks,
+                                  IFNULL(ct.ReasonId,'') as ReasonId, IFNULL(rm.ReasonName,'') as Reason, 
+                                  c.ProductId,c.ProductName,c.ComplaintCatId,c.ComplaintSubCatId,c.FromStoreId,c.FromStoreName,c.ToStoreId,c.ToStoreName,c.ValidatedBy, c.DateValidated,
+                                  ct.CreatedBy,IFNULL(ci.ImagePath,'') AS ImagePath,c.DateCreated AS ComplaintDatecreated,c.SysTime,c.AssignedTo AS complaintAssigned,
+                                  c.Batch,c.ShippedQuantity,c.ReceivedQuantity,IFNULL(c.RefToId,'') AS RefToId,c.status,c.DateModified as ComplaintClosedDate,
+                                  c.TransferType, c.RefToType
+                                  FROM tbl_whcms_complaints  AS c
+                                  INNER JOIN tbl_whcms_complaint_track AS ct ON c.ComplaintId = ct.ComplaintId
+                                  LEFT JOIN tbl_whcms_complaint_remarks AS cr ON cr.ComplaintTrackId = ct.ComplaintTrackId
+                                  LEFT JOIN tbl_whcms_complaint_images as ci ON ci.ComplaintTrackId = ct.ComplaintTrackid
+                                  LEFT JOIN tbl_whcms_reason_master AS rm ON ct.ReasonId = rm.ReasonId
+                                  WHERE c.ComplaintId = {$params['ComplaintId']} ORDER BY ct.ComplaintTrackId ASC")->getResultArray();
+        $this->db->close();
+        return $data;
+    }
+
+    public function checkExists($params,$type) 
+    {
+        if($type == 1) {
+            $condition = "WHERE ComplaintId IN ({$params['ComplaintId']})";
+        } else {
+            $condition = "WHERE ToId = '{$params['ToId']}' 
+                                  AND ProductId = '{$params['ProductId']}' 
+                                  AND Batch = '{$params['BatchId']}' 
+                                  AND FromStoreId = '{$params['FromStoreId']}'";
+        }
+        $data = $this->db->query("SELECT ComplaintId,ToId,ProductId,ProductName,Batch,TransferType,
+                                  Status,ShippedQuantity,ReceivedQuantity,ComplaintCatId,
+                                  ComplaintSubCatId,FromStoreId,FromStoreName,ToStoreId,ToStoreName,Status,
+                                  RefToId,CreatedBy,ModifiedBy,DateCreated,DateModified, ValidatedBy,
+                                  IFNULL(AssignedTo,'') as AssignedTo,DateAssigned,ComplaintClosed
+                                  FROM tbl_whcms_complaints $condition")->getResultArray();
+        $this->db->close();
+        return $data;
+    }
+
+    public function checkComplaint($toId,$batch,$productId,$type) 
+    {
+        if($type == 1) {
+            $condition = "AND ComplaintSubCatId != 6";
+        } else {
+            $condition = "AND ComplaintSubCatId = 6";
+        }
+        $query = $this->db->query("SELECT ComplaintId,ToId FROM tbl_whcms_complaints 
+                                   WHERE Batch = '{$batch}' 
+                                   AND ToId = '{$toId}'
+                                   AND ProductId = '{$productId}' $condition")->getResultArray();
+        $this->db->close();
+        return $query;
+    }
+
+    public function checkTrack($params) 
+    {
+        $List = $this->db->query("SELECT Status,ComplaintTrackId,ComplaintId FROM tbl_whcms_complaint_track 
+                                  WHERE ComplaintId IN ({$params['ComplaintId']}) AND Status != 'U'
+                                  ORDER BY ComplaintTrackId DESC")->getResultArray();
+        $this->db->close();
+        return $List;
+    }
+
+    public function getAssignedUsers($complaintIds) 
+    {
+        $result = $this->db->query("SELECT ComplaintTrackId,ComplaintId, Status, AssignedTo 
+                                    FROM tbl_whcms_complaint_track 
+                                    WHERE Status = 'Y' AND AssignedTo != '' AND ComplaintId IN ({$complaintIds})
+                                    order by ComplaintTrackId desc limit 0,1")->getResultArray();
+        $this->db->close();
+        return $result;
+    }
+
+    public function getTrackId($complaintId,$type)
+    {
+        if ($type == 1){
+            $condiiton = "order by ComplaintTrackId desc limit 0,1";
+        } elseif ($type == 2){
+            $condiiton = "order by ComplaintTrackId desc";
+        }
+        $List = $this->db->query("SELECT ComplaintTrackId FROM tbl_whcms_complaint_track WHERE ComplaintId = '{$complaintId}' $condiiton ")->getResultArray();
+        $this->db->close();
+        return $List;
+    }
+
+    public function getRemarksDetails($params,$type) 
+    {
+        $condition = "";
+        if($type == 2) {
+            $condition = "AND c.AssignedTo = '{$params['user_id']}'";
+        }
+        $remarks = $this->db->query("SELECT c.ComplaintId,c.ToId,c.RefToId,c.Status,c.FromStoreId,c.ToStoreId,
+                                     c.ComplaintCatId,c.ComplaintSubCatId,cr.Remarks,cr.RemarkId,
+                                     cr.RemarkRead
+                                     FROM tbl_whcms_complaints c
+                                     INNER JOIN tbl_whcms_complaint_remarks cr ON cr.ComplaintId = c.ComplaintId
+                                     WHERE c.FromStoreId IN ({$params['storeId']}) AND cr.RemarkRead = 'N' $condition
+                                     ORDER BY cr.RemarkId DESC")->getResultArray();
+        $this->db->close();
+        return $remarks;
+    }
+    
+}

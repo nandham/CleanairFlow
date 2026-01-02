@@ -1,0 +1,639 @@
+<?php 
+
+namespace app\Modules\Complaint\Services;
+
+use App\Modules\Common\Services\CommonService;
+use App\Modules\Complaint\Models\CronModel;
+use App\Modules\Complaint\Constants\ComplaintCategory;
+
+class CronService 
+{
+    protected $jsonarr;
+    protected $common_service;
+    protected $cron_model;
+    
+    public function __construct()
+    {
+        $this->cron_model = new CronModel();
+        $this->common_service = new CommonService();
+    }
+
+    public function generateRefTOId()
+    {
+        $count = 0;
+        $token['AccessToken'] = "";
+        $currenttime = date("Y-m-d H:i:s");
+        $currentdate = strtotime(date("Y-m-d H:i:s"));
+        $time = $currentdate - getenv('cronTiming');
+        $generatetime = date("Y-m-d H:i:s",$time);
+        if (getenv('CI_ENVIRONMENT') == 'development') {
+            $generatetime = date("Y-m-d") . " 00:00:00";
+            $currenttime = date("Y-m-d") . " 23:59:59";
+        }
+        $getList = $this->cron_model->generateRefTOId($currenttime, $generatetime);
+        foreach ($getList as $key => $value) {
+             if ($value['ComplaintSubCatId'] == 4 || $value['ComplaintSubCatId'] == 5) {
+                    $getProductCount = $value['ReceivedQuantity'] - $value['ShippedQuantity'];
+                } elseif($value['ComplaintSubCatId'] == 6) {
+                    $getProductCount = $value['ReceivedQuantity'];
+                } else {
+                    $getProductCount = $value['ShippedQuantity'] - $value['ReceivedQuantity'];
+                }
+             if($value['ComplaintSubCatId'] != 4 && $value['ComplaintSubCatId'] != 5) {
+                if ($value['ComplaintSubCatId'] == 6) {
+                    $inventory_url = getenv('return_inventory_api');
+                    $inventory_url = str_replace('%STOREID%',$value['ToStoreId'],$inventory_url);
+                    $getToken = $this->common_service->getMplusToken();
+                    $getToken = base64_encode(base64_encode($getToken));
+                    $value['AccessToken'] = $getToken;
+                    $inventory = $this->common_service->mplusCurl($inventory_url,'','get_inventory','',1,$value);
+                    unset($value['AccessToken']);
+                    $data = array(
+                        'fromStore' => $value['ToStoreId'],
+                        'toStore' => (isset($inventory['statusCode']) && $inventory['statusCode'] == "SUCCESS" && $inventory['response'] != "" ) ? $inventory['response'] : $value['FromStoreId'],
+                        'productQuantity' => (object)array($value['ProductId'] => $getProductCount),
+                        'referenceTOId' => $value['ToId'],
+                        'referenceComplaintId' => $value['ComplaintId'],
+                        'complaintType' => ComplaintCategory::getCategoryIds($value['ComplaintSubCatId']),
+                        'userId' => $value['ModifiedBy']
+                    );
+                } else {
+                    $data = array(
+                        'fromStore' => $value['ToStoreId'],
+                        'toStore' => $value['FromStoreId'],
+                        'productQuantity' => (object)array($value['ProductId'] => $getProductCount),
+                        'referenceTOId' => $value['ToId'],
+                        'referenceComplaintId' => $value['ComplaintId'],
+                        'complaintType' => ComplaintCategory::getCategoryIds($value['ComplaintSubCatId']),
+                        'userId' => $value['ModifiedBy']
+                    );
+                }
+             } else {
+                 $data = array(
+                     'fromStore' => $value['FromStoreId'],
+                     'toStore' => $value['ToStoreId'],
+                     'productQuantity' => (object)array($value['ProductId'] => $getProductCount),
+                     'referenceTOId' => $value['ToId'],
+                     'referenceComplaintId' => $value['ComplaintId'],
+                     'complaintType' => ComplaintCategory::getCategoryIds($value['ComplaintSubCatId']),
+                     'userId' => $value['ModifiedBy']
+                 );
+             }
+                $url = getenv('create_to');
+                if($count == 0) {
+                    $getToken = $this->common_service->getMplusToken();
+                    $token['AccessToken'] = base64_encode(base64_encode($getToken));
+                    $count++;
+                }
+                $createTo = $this->common_service->mplusCurl($url,$data,'create-RefToId','',3,$token);
+                if(!$createTo) {
+                    $getToken = $this->common_service->getMplusToken();
+                    $token['AccessToken'] = base64_encode(base64_encode($getToken));
+                    $createTo = $this->common_service->mplusCurl($url,$data,'create-RefToId','',3,$token);
+                }
+                $update_complaintStatus_condition = array('ComplaintId' => $value['ComplaintId']);
+                if (isset($createTo['statusCode']) && $createTo['statusCode'] == 'SUCCESS') {
+                    if($createTo['response']['status'] == 'DONE') {
+                        $update = array(
+                            'RefToId' => $createTo['response']['generatedTOId'],
+                            'RefToType' => 'A',
+                            'Status' => 'C',
+                            'ComplaintClosed' => 'Y',
+                            'ModifiedBy' => $value['ModifiedBy'],
+                            'DateModified' => date('Y-m-d H:i:s')
+                        );
+                        $this->common_service->updateData('tbl_whcms_complaints', $update, $update_complaintStatus_condition);
+                        $value['ComplaintClosed'] = 'Y';
+                        $this->common_service->insertData('tbl_whcms_complaints_log',$value);
+                    } elseif($createTo['response']['status'] == 'WITHDRAW') {
+                        $update = array(
+                            'Status' => 'C',
+                            'ComplaintClosed' => 'Y',
+                            'Remarks' => $createTo['response']['remarks'],
+                            'ModifiedBy' => $value['ModifiedBy'],
+                            //'DateModified' => date('Y-m-d H:i:s')
+                        );
+                        $this->common_service->updateData('tbl_whcms_complaints', $update, $update_complaintStatus_condition);
+                        $value['ComplaintClosed'] = 'Y';
+                        $value['DateModified'] = date('Y-m-d H:i:s');
+                        $this->common_service->insertData('tbl_whcms_complaints_log',$value);
+                        $ComplaintTrack = array(
+                            'ComplaintId' => $value['ComplaintId'],
+                            'AssignedTo' => '',
+                            'Status' => 'C',
+                            'CreatedBy' => $value['ModifiedBy'],
+                            'DateCreated' => date('Y-m-d H:i:s')
+                        );
+                        $complaintTrackId = $this->common_service->insertData('tbl_whcms_complaint_track', $ComplaintTrack);
+                        $ComplaintRemarks = array(
+                            'ComplaintTrackId' => $complaintTrackId,
+                            'ComplaintId' => $value['ComplaintId'],
+                            'Remarks' => $createTo['response']['remarks'],
+                            'RemarkRead' => 'Y',
+                            'CreatedBy' => $value['ModifiedBy'],
+                            'DateCreated' => date('Y-m-d H:i:s')
+                        );
+                        $this->common_service->insertData('tbl_whcms_complaint_remarks', $ComplaintRemarks);
+                    } elseif ($createTo['response']['status'] == 'INITIATED') {
+                        $update = array(
+                            'Remarks' => $createTo['response']['status'],
+                            'ModifiedBy' => $value['ModifiedBy'],
+                            //'DateModified' => date('Y-m-d H:i:s')
+                        );
+                        $value['DateModified'] = date('Y-m-d H:i:s');
+                        $this->common_service->insertData('tbl_whcms_complaints_log',$value);
+                        $this->common_service->updateData('tbl_whcms_complaints', $update, $update_complaintStatus_condition);
+                        $ComplaintTrack = array(
+                            'ComplaintId' => $value['ComplaintId'],
+                            'AssignedTo' => '',
+                            'Status' => 'C',
+                            'CreatedBy' => $value['ModifiedBy'],
+                            'DateCreated' => date('Y-m-d H:i:s')
+                        );
+                        $complaintTrackId = $this->common_service->insertData('tbl_whcms_complaint_track', $ComplaintTrack);
+                        $ComplaintRemarks = array(
+                            'ComplaintTrackId' => $complaintTrackId,
+                            'ComplaintId' => $value['ComplaintId'],
+                            'Remarks' => $createTo['response']['status'],
+                            'RemarkRead' => 'Y',
+                            'CreatedBy' => $value['ModifiedBy'],
+                            'DateCreated' => date('Y-m-d H:i:s')
+                        );
+                        $this->common_service->insertData('tbl_whcms_complaint_remarks', $ComplaintRemarks);
+                    }
+
+                } elseif (isset($createTo['statusCode']) && $createTo['statusCode'] == 'ERROR') {
+                    $update = array(
+                        'Remarks' => $createTo['message'],
+                        'ModifiedBy' => $value['ModifiedBy'],
+                        //'DateModified' => date('Y-m-d H:i:s')
+                    );
+                    $this->common_service->updateData('tbl_whcms_complaints', $update, $update_complaintStatus_condition);
+                    $value['ComplaintClosed'] = 'Y';
+                    $value['DateModified'] = date('Y-m-d H:i:s');
+                    $this->common_service->insertData('tbl_whcms_complaints_log',$value);
+                    $ComplaintTrack = array(
+                        'ComplaintId' => $value['ComplaintId'],
+                        'AssignedTo' => '',
+                        'Status' => 'C',
+                        'CreatedBy' => $value['ModifiedBy'],
+                        'DateCreated' => date('Y-m-d H:i:s')
+                    );
+                    $complaintTrackId = $this->common_service->insertData('tbl_whcms_complaint_track', $ComplaintTrack);
+                    $ComplaintRemarks = array(
+                        'ComplaintTrackId' => $complaintTrackId,
+                        'ComplaintId' => $value['ComplaintId'],
+                        'Remarks' => $createTo['message'],
+                        'RemarkRead' => 'Y',
+                        'CreatedBy' => $value['ModifiedBy'],
+                        'DateCreated' => date('Y-m-d H:i:s')
+                    );
+                    $this->common_service->insertData('tbl_whcms_complaint_remarks', $ComplaintRemarks);
+                }
+                $this->common_service->createMplusLog($data,'complaint/cron/generateRefTOId',$createTo,'cron_refTOid');
+            }
+            $this->jsonarr["success"] = true;
+            $this->jsonarr["response"] = "Cron run successfully";
+
+        return $this->jsonarr;
+    }
+
+    public function generateRefTOForPastDates()
+    {
+        $count = 0;
+        $token['AccessToken'] = "";
+        $getList = $this->cron_model->generateRefTOId($this->input->get('todate').' '.'23:59:59',$this->input->get('fromdate').' '.'00:00:00');
+        foreach ($getList as $key => $value) {
+             if ($value['ComplaintSubCatId'] == 4 || $value['ComplaintSubCatId'] == 5) {
+                    $getProductCount = $value['ReceivedQuantity'] - $value['ShippedQuantity'];
+                } elseif($value['ComplaintSubCatId'] == 6) {
+                    $getProductCount = $value['ReceivedQuantity'];
+                } else {
+                    $getProductCount = $value['ShippedQuantity'] - $value['ReceivedQuantity'];
+                }
+             if($value['ComplaintSubCatId'] != 4 && $value['ComplaintSubCatId'] != 5) {
+                if ($value['ComplaintSubCatId'] == 6) {
+                    $inventory_url = getenv('return_inventory_api');
+                    $inventory_url = str_replace('%STOREID%',$value['ToStoreId'],$inventory_url);
+                    $getToken = $this->common_service->getMplusToken();
+                    $getToken = base64_encode(base64_encode($getToken));
+                    $value['AccessToken'] = $getToken;
+                    $inventory = $this->common_service->mplusCurl($inventory_url,'','get_inventory','',1,$value);
+                    unset($value['AccessToken']);
+                    $data = array(
+                        'fromStore' => $value['ToStoreId'],
+                        'toStore' => (isset($inventory['statusCode']) && $inventory['statusCode'] == "SUCCESS" && $inventory['response'] != "" ) ? $inventory['response'] : $value['FromStoreId'],
+                        'productQuantity' => (object)array($value['ProductId'] => $getProductCount),
+                        'referenceTOId' => $value['ToId'],
+                        'referenceComplaintId' => $value['ComplaintId'],
+                        'complaintType' => ComplaintCategory::getCategoryIds($value['ComplaintSubCatId']),
+                        'userId' => $value['ModifiedBy']
+                    );  
+                } else {
+                    $data = array(
+                        'fromStore' => $value['ToStoreId'],
+                        'toStore' => $value['FromStoreId'],
+                        'productQuantity' => (object)array($value['ProductId'] => $getProductCount),
+                        'referenceTOId' => $value['ToId'],
+                        'referenceComplaintId' => $value['ComplaintId'],
+                        'complaintType' => ComplaintCategory::getCategoryIds($value['ComplaintSubCatId']),
+                        'userId' => $value['ModifiedBy']
+                    );
+                }
+             } else {
+                 $data = array(
+                     'fromStore' => $value['FromStoreId'],
+                     'toStore' => $value['ToStoreId'],
+                     'productQuantity' => (object)array($value['ProductId'] => $getProductCount),
+                     'referenceTOId' => $value['ToId'],
+                     'referenceComplaintId' => $value['ComplaintId'],
+                     'complaintType' => ComplaintCategory::getCategoryIds($value['ComplaintSubCatId']),
+                     'userId' => $value['ModifiedBy']
+                 );
+             }
+                $url = getenv('create_to');
+                if($count == 0) {
+                    $getToken = $this->common_service->getMplusToken();
+                    $token['AccessToken'] = base64_encode(base64_encode($getToken));
+                    $count++;
+                }
+                $createTo = $this->common_service->mplusCurl($url,$data,'create-RefToId','',3,$token);
+                if(!$createTo) {
+                    $getToken = $this->common_service->getMplusToken();
+                    $token['AccessToken'] = base64_encode(base64_encode($getToken));
+                    $createTo = $this->common_service->mplusCurl($url,$data,'create-RefToId','',3,$token);
+                }
+                $update_complaintStatus_condition = array('ComplaintId' => $value['ComplaintId']);
+                if (isset($createTo['statusCode']) && $createTo['statusCode'] == 'SUCCESS') {
+                    if($createTo['response']['status'] == 'DONE') {
+                        $update = array(
+                            'RefToId' => $createTo['response']['generatedTOId'],
+                            'RefToType' => 'A',
+                            'Status' => 'C',
+                            'ComplaintClosed' => 'Y',
+                            'ModifiedBy' => $value['ModifiedBy'],
+                            'DateModified' => date('Y-m-d H:i:s')
+                        );
+                        $this->common_service->updateData('tbl_whcms_complaints', $update, $update_complaintStatus_condition);
+                        $value['ComplaintClosed'] = 'Y';
+                        $this->common_service->insertData('tbl_whcms_complaints_log',$value);
+                    } elseif($createTo['response']['status'] == 'WITHDRAW') {
+                        $update = array(
+                            'Status' => 'C',
+                            'ComplaintClosed' => 'Y',
+                            'Remarks' => $createTo['response']['remarks'],
+                            'ModifiedBy' => $value['ModifiedBy'],
+                            //'DateModified' => date('Y-m-d H:i:s')
+                        );
+                        $this->common_service->updateData('tbl_whcms_complaints', $update, $update_complaintStatus_condition);
+                        $value['ComplaintClosed'] = 'Y';
+                        $value['DateModified'] = date('Y-m-d H:i:s');
+                        $this->common_service->insertData('tbl_whcms_complaints_log',$value);
+                        $ComplaintTrack = array(
+                            'ComplaintId' => $value['ComplaintId'],
+                            'AssignedTo' => '',
+                            'Status' => 'C',
+                            'CreatedBy' => $value['ModifiedBy'],
+                            'DateCreated' => date('Y-m-d H:i:s')
+                        );
+                        $complaintTrackId = $this->common_service->insertData('tbl_whcms_complaint_track', $ComplaintTrack);
+                        $ComplaintRemarks = array(
+                            'ComplaintTrackId' => $complaintTrackId,
+                            'ComplaintId' => $value['ComplaintId'],
+                            'Remarks' => $createTo['response']['remarks'],
+                            'RemarkRead' => 'Y',
+                            'CreatedBy' => $value['ModifiedBy'],
+                            'DateCreated' => date('Y-m-d H:i:s')
+                        );
+                        $this->common_service->insertData('tbl_whcms_complaint_remarks', $ComplaintRemarks);
+                    } elseif ($createTo['response']['status'] == 'INITIATED') {
+                        $update = array(
+                            'Remarks' => $createTo['response']['status'],
+                            'ModifiedBy' => $value['ModifiedBy'],
+                            //'DateModified' => date('Y-m-d H:i:s')
+                        );
+                        $value['DateModified'] = date('Y-m-d H:i:s');
+                        $this->common_service->insertData('tbl_whcms_complaints_log',$value);
+                        $this->common_service->updateData('tbl_whcms_complaints', $update,$update_complaintStatus_condition);
+                        $ComplaintTrack = array(
+                            'ComplaintId' => $value['ComplaintId'],
+                            'AssignedTo' => '',
+                            'Status' => 'C',
+                            'CreatedBy' => $value['ModifiedBy'],
+                            'DateCreated' => date('Y-m-d H:i:s')
+                        );
+                        $complaintTrackId = $this->common_service->insertData('tbl_whcms_complaint_track', $ComplaintTrack);
+                        $ComplaintRemarks = array(
+                            'ComplaintTrackId' => $complaintTrackId,
+                            'ComplaintId' => $value['ComplaintId'],
+                            'Remarks' => $createTo['response']['status'],
+                            'RemarkRead' => 'Y',
+                            'CreatedBy' => $value['ModifiedBy'],
+                            'DateCreated' => date('Y-m-d H:i:s')
+                        );
+                        $this->common_service->insertData('tbl_whcms_complaint_remarks', $ComplaintRemarks);
+                    }
+
+                } elseif (isset($createTo['statusCode']) && $createTo['statusCode'] == 'ERROR') {
+                    $update = array(
+                        'Remarks' => $createTo['message'],
+                        'ModifiedBy' => $value['ModifiedBy'],
+                        //'DateModified' => date('Y-m-d H:i:s')
+                    );
+                    $this->common_service->updateData('tbl_whcms_complaints', $update, $update_complaintStatus_condition);
+                    $value['ComplaintClosed'] = 'Y';
+                    $value['DateModified'] = date('Y-m-d H:i:s');
+                    $this->common_service->insertData('tbl_whcms_complaints_log',$value);
+                    $ComplaintTrack = array(
+                        'ComplaintId' => $value['ComplaintId'],
+                        'AssignedTo' => '',
+                        'Status' => 'C',
+                        'CreatedBy' => $value['ModifiedBy'],
+                        'DateCreated' => date('Y-m-d H:i:s')
+                    );
+                    $complaintTrackId = $this->common_service->insertData('tbl_whcms_complaint_track', $ComplaintTrack);
+                    $ComplaintRemarks = array(
+                        'ComplaintTrackId' => $complaintTrackId,
+                        'ComplaintId' => $value['ComplaintId'],
+                        'Remarks' => $createTo['message'],
+                        'RemarkRead' => 'Y',
+                        'CreatedBy' => $value['ModifiedBy'],
+                        'DateCreated' => date('Y-m-d H:i:s')
+                    );
+                    $this->common_service->insertData('tbl_whcms_complaint_remarks', $ComplaintRemarks);
+                }
+                $this->common_service->createMplusLog($data,'complaint/cron/generateRefTOId',$createTo,'cron_refTOid');
+            }
+
+        return $this->jsonarr;
+    }
+
+    public function deleteStoreDetails()
+    {
+        $path = getenv('upload_path');
+        $getFiles = scandir($path);
+        foreach($getFiles as $key => $value){
+            if(is_file($path.$value)){
+                $get_data = date('Y-m-d',filectime($path.$value));
+                $before_date = date('Y-m-d',strtotime("-7 days"));
+                if($before_date > $get_data) {
+                    $file_name= $path.$value;
+                    if(file_exists($file_name)) {
+                        unlink($file_name);
+                    }
+                }
+            }
+        }
+        $this->jsonarr['success'] = true;
+        $this->jsonarr['response'] = "Removed Successfully";
+        return $this->jsonarr;
+    }
+
+
+    public function generateRefTOForComplaintId()
+    {
+        $count = 0;
+        $getComplaintDetail = $this->cron_model->getComplaintDetail($_GET['complaintId']);
+        if ($getComplaintDetail['ComplaintSubCatId'] == 4 || $getComplaintDetail['ComplaintSubCatId'] == 5) {
+            $getProductCount = $getComplaintDetail['ReceivedQuantity'] - $getComplaintDetail['ShippedQuantity'];
+        } elseif ($getComplaintDetail['ComplaintSubCatId'] == 6) {
+            $getProductCount = $getComplaintDetail['ReceivedQuantity'];
+        } else {
+            $getProductCount = $getComplaintDetail['ShippedQuantity'] - $getComplaintDetail['ReceivedQuantity'];
+        }
+        if ($getComplaintDetail['ComplaintSubCatId'] != 4 && $getComplaintDetail['ComplaintSubCatId'] != 5) {
+            if ($getComplaintDetail['ComplaintSubCatId'] == 6) {
+                $inventory_url = getenv('return_inventory_api');
+                $inventory_url = str_replace('%STOREID%', $getComplaintDetail['ToStoreId'], $inventory_url);
+                $getToken = $this->common_service->getMplusToken();
+                $getToken = base64_encode(base64_encode($getToken));
+                $getComplaintDetail['AccessToken'] = $getToken;
+                $inventory = $this->common_service->mplusCurl($inventory_url, '', 'cron_ComplaintIdRefTO', '', 1, $getComplaintDetail);
+                unset($getComplaintDetail['AccessToken']);
+                $data = array(
+                    'fromStore' => $getComplaintDetail['ToStoreId'],
+                    'toStore' => (isset($inventory['statusCode']) && $inventory['statusCode'] == "SUCCESS" && $inventory['response'] != "") ? $inventory['response'] : $getComplaintDetail['FromStoreId'],
+                    'productQuantity' => (object)array($getComplaintDetail['ProductId'] => $getProductCount),
+                    'referenceTOId' => $getComplaintDetail['ToId'],
+                    'referenceComplaintId' => $getComplaintDetail['ComplaintId'],
+                    'complaintType' => ComplaintCategory::getCategoryIds($getComplaintDetail['ComplaintSubCatId']),
+                    'userId' => $getComplaintDetail['ModifiedBy']
+                );
+            } else {
+                $data = array(
+                    'fromStore' => $getComplaintDetail['ToStoreId'],
+                    'toStore' => $getComplaintDetail['FromStoreId'],
+                    'productQuantity' => (object)array($getComplaintDetail['ProductId'] => $getProductCount),
+                    'referenceTOId' => $getComplaintDetail['ToId'],
+                    'referenceComplaintId' => $getComplaintDetail['ComplaintId'],
+                    'complaintType' => ComplaintCategory::getCategoryIds($getComplaintDetail['ComplaintSubCatId']),
+                    'userId' => $getComplaintDetail['ModifiedBy']
+                );
+            }
+        } else {
+            $data = array(
+                'fromStore' => $getComplaintDetail['FromStoreId'],
+                'toStore' => $getComplaintDetail['ToStoreId'],
+                'productQuantity' => (object)array($getComplaintDetail['ProductId'] => $getProductCount),
+                'referenceTOId' => $getComplaintDetail['ToId'],
+                'referenceComplaintId' => $getComplaintDetail['ComplaintId'],
+                'complaintType' => ComplaintCategory::getCategoryIds($getComplaintDetail['ComplaintSubCatId']),
+                'userId' => $getComplaintDetail['ModifiedBy']
+            );
+        }
+        $url = getenv('create_to');
+        if ($count == 0) {
+            $getToken = $this->common_service->getMplusToken();
+            $token['AccessToken'] = base64_encode(base64_encode($getToken));
+            $count++;
+        }
+        $createTo = $this->common_service->mplusCurl($url, $data, 'cron_ComplaintIdRefTO', '', 3, $token);
+        if (!$createTo) {
+            $getToken = $this->common_service->getMplusToken();
+            $token['AccessToken'] = base64_encode(base64_encode($getToken));
+            $createTo = $this->common_service->mplusCurl($url, $data, 'cron_ComplaintIdRefTO', '', 3, $token);
+        }
+        $update_complaintStatus_condition = array('ComplaintId' => $getComplaintDetail['ComplaintId']);
+        if (isset($createTo['statusCode']) && $createTo['statusCode'] == 'SUCCESS') {
+            if ($createTo['response']['status'] == 'DONE') {
+                $update = array(
+                    'RefToId' => $createTo['response']['generatedTOId'],
+                    'RefToType' => 'A',
+                    'Status' => 'C',
+                    'ComplaintClosed' => 'Y',
+                    'ModifiedBy' => $getComplaintDetail['ModifiedBy'],
+                    'DateModified' => date('Y-m-d H:i:s')
+                );
+                $this->common_service->updateData('tbl_whcms_complaints', $update, $update_complaintStatus_condition);
+                $getComplaintDetail['ComplaintClosed'] = 'Y';
+                $this->common_service->insertData('tbl_whcms_complaints_log', $getComplaintDetail);
+            } elseif ($createTo['response']['status'] == 'WITHDRAW') {
+                $update = array(
+                    'Status' => 'C',
+                    'ComplaintClosed' => 'Y',
+                    'Remarks' => $createTo['response']['remarks'],
+                    'ModifiedBy' => $getComplaintDetail['ModifiedBy'],
+                    //'DateModified' => date('Y-m-d H:i:s')
+                );
+                $this->common_service->updateData('tbl_whcms_complaints', $update, $update_complaintStatus_condition);
+                $getComplaintDetail['ComplaintClosed'] = 'Y';
+                $getComplaintDetail['DateModified'] = date('Y-m-d H:i:s');
+                $this->common_service->insertData('tbl_whcms_complaints_log', $getComplaintDetail);
+                $ComplaintTrack = array(
+                    'ComplaintId' => $getComplaintDetail['ComplaintId'],
+                    'AssignedTo' => '',
+                    'Status' => 'C',
+                    'CreatedBy' => $getComplaintDetail['ModifiedBy'],
+                    'DateCreated' => date('Y-m-d H:i:s')
+                );
+                $complaintTrackId = $this->common_service->insertData('tbl_whcms_complaint_track', $ComplaintTrack);
+                $ComplaintRemarks = array(
+                    'ComplaintTrackId' => $complaintTrackId,
+                    'ComplaintId' => $getComplaintDetail['ComplaintId'],
+                    'Remarks' => $createTo['response']['remarks'],
+                    'RemarkRead' => 'Y',
+                    'CreatedBy' => $getComplaintDetail['ModifiedBy'],
+                    'DateCreated' => date('Y-m-d H:i:s')
+                );
+                $this->common_service->insertData('tbl_whcms_complaint_remarks', $ComplaintRemarks);
+            } elseif ($createTo['response']['status'] == 'INITIATED') {
+                $update = array(
+                    'Remarks' => $createTo['response']['status'],
+                    'ModifiedBy' => $getComplaintDetail['ModifiedBy'],
+                    //'DateModified' => date('Y-m-d H:i:s')
+                );
+                $getComplaintDetail['DateModified'] = date('Y-m-d H:i:s');
+                $this->common_service->insertData('tbl_whcms_complaints_log', $getComplaintDetail);
+                $this->common_service->updateData('tbl_whcms_complaints', $update, $update_complaintStatus_condition);
+                $ComplaintTrack = array(
+                    'ComplaintId' => $getComplaintDetail['ComplaintId'],
+                    'AssignedTo' => '',
+                    'Status' => 'C',
+                    'CreatedBy' => $getComplaintDetail['ModifiedBy'],
+                    'DateCreated' => date('Y-m-d H:i:s')
+                );
+                $complaintTrackId = $this->common_service->insertData('tbl_whcms_complaint_track', $ComplaintTrack);
+                $ComplaintRemarks = array(
+                    'ComplaintTrackId' => $complaintTrackId,
+                    'ComplaintId' => $getComplaintDetail['ComplaintId'],
+                    'Remarks' => $createTo['response']['status'],
+                    'RemarkRead' => 'Y',
+                    'CreatedBy' => $getComplaintDetail['ModifiedBy'],
+                    'DateCreated' => date('Y-m-d H:i:s')
+                );
+                $this->common_service->insertData('tbl_whcms_complaint_remarks', $ComplaintRemarks);
+            }
+        } elseif (isset($createTo['statusCode']) && $createTo['statusCode'] == 'ERROR') {
+            $update = array(
+                'Remarks' => $createTo['message'],
+                'ModifiedBy' => $getComplaintDetail['ModifiedBy'],
+                //'DateModified' => date('Y-m-d H:i:s')
+            );
+            $this->common_service->updateData('tbl_whcms_complaints', $update, $update_complaintStatus_condition);
+            $getComplaintDetail['ComplaintClosed'] = 'Y';
+            $getComplaintDetail['DateModified'] = date('Y-m-d H:i:s');
+            $this->common_service->insertData('tbl_whcms_complaints_log', $getComplaintDetail);
+            $ComplaintTrack = array(
+                'ComplaintId' => $getComplaintDetail['ComplaintId'],
+                'AssignedTo' => '',
+                'Status' => 'C',
+                'CreatedBy' => $getComplaintDetail['ModifiedBy'],
+                'DateCreated' => date('Y-m-d H:i:s')
+            );
+            $complaintTrackId = $this->common_service->insertData('tbl_whcms_complaint_track', $ComplaintTrack);
+            $ComplaintRemarks = array(
+                'ComplaintTrackId' => $complaintTrackId,
+                'ComplaintId' => $getComplaintDetail['ComplaintId'],
+                'Remarks' => $createTo['message'],
+                'RemarkRead' => 'Y',
+                'CreatedBy' => $getComplaintDetail['ModifiedBy'],
+                'DateCreated' => date('Y-m-d H:i:s')
+            );
+            $this->common_service->insertData('tbl_whcms_complaint_remarks', $ComplaintRemarks);
+        }
+        $this->common_service->createMplusLog($data, 'complaint/cron/generateRefTOForComplaintId', $createTo, 'cron_ComplaintIdRefTO');
+    }
+
+    public function updateManualrefTo()
+    {
+        $getComplaintDetail = $this->cron_model->getComplaintsData($_GET['from_date'],$_GET['to_date']);
+        if(count($getComplaintDetail) > 0 ) {
+            foreach($getComplaintDetail as $key => $value) {
+                if(!is_numeric($value['RefToId'])) {
+                    $value['RefToId'] = trim($value['RefToId']);
+                    if(!is_numeric($value['RefToId'])) {
+                        $data = array(
+                            'RefToId' => NULL
+                        );
+                        $condition = array(
+                            'ComplaintId' => $value['ComplaintId']
+                        );
+                        $this->common_service->updateData('tbl_whcms_complaints', $data, $condition);
+                    } elseif (is_numeric($value['RefToId'])){
+                        $data = array(
+                            'RefToId' => $value['RefToId']
+                        );
+                        $condition = array(
+                            'ComplaintId' => $value['ComplaintId']
+                        );
+                        $this->common_service->updateData('tbl_whcms_complaints', $data, $condition);
+                    }
+                }   
+            }
+        }
+        $this->jsonarr["success"] = true;
+        $this->jsonarr["response"] = "Complaints updated successfully";
+        return $this->jsonarr;
+    }
+
+    public function updateManualRefToManually()
+    {
+        $getComplaintDetail = [];
+        if(isset($_GET['ComplaintId']) && $_GET['ComplaintId'] != '') {
+            $getComplaintDetail = $this->cron_model->getManualToData(2,$_GET['ComplaintId']);
+        } else{
+            $getComplaintDetail = $this->cron_model->getManualToData(1,'');
+        }
+        if(count($getComplaintDetail) > 0 ) {
+            foreach($getComplaintDetail as $key => $value) {
+                $value['RefToId'] = trim($value['RefToId']);
+                if(!is_numeric($value['RefToId'])) {
+                    $data = array(
+                        'RefToId' => NULL
+                    );
+                    $condition = array(
+                        'ComplaintId' => $value['ComplaintId']
+                    );
+                    $this->common_service->updateData('tbl_whcms_complaints', $data, $condition);
+                } elseif (is_numeric($value['RefToId'])){
+                    $data = array(
+                        'RefToId' => $value['RefToId']
+                    );
+                    $condition = array(
+                        'ComplaintId' => $value['ComplaintId']
+                    );
+                    $this->common_service->updateData('tbl_whcms_complaints', $data, $condition);
+                }  
+            }
+        }
+        $this->jsonarr["success"] = true;
+        $this->jsonarr["response"] = "Complaints updated successfully";
+        return $this->jsonarr;
+    }
+
+    public function updateComplaintQuantity()
+    {
+        $data = array(
+            'ShippedQuantity' => 1
+        );
+        $condition = array(
+            'ComplaintId' => 1216948
+        );
+        $update = $this->common_service->updateData('tbl_whcms_complaints', $data, $condition);
+        if($update === true) {
+            $this->jsonarr["success"] = true;
+            $this->jsonarr["response"] = "Complaint Quantity updated successfully";
+        }
+        return $this->jsonarr;
+    }
+}
